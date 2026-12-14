@@ -12,11 +12,12 @@ import (
 )
 
 type Config struct {
-	DatabasePath  string
-	AIBaseURL     string
-	AIAPIKey      string
-	AIModel       string
-	AllowedOrigin string
+	DatabasePath           string
+	AIBaseURL              string
+	AIAPIKey               string
+	AIModel                string
+	AllowedOrigin          string
+	CertificateStoragePath string
 }
 
 type Server struct {
@@ -36,12 +37,15 @@ func NewServer(config Config) (*Server, error) {
 	if config.AllowedOrigin == "" {
 		config.AllowedOrigin = "http://localhost:3000"
 	}
+	if config.CertificateStoragePath == "" {
+		config.CertificateStoragePath = "listener-certs"
+	}
 
 	db, err := gorm.Open(sqlite.Open(config.DatabasePath), &gorm.Config{})
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
-	if err := db.AutoMigrate(&Client{}, &Skill{}, &Administrator{}, &CommandJob{}, &ChatMessage{}, &AuditEvent{}); err != nil {
+	if err := db.AutoMigrate(&Client{}, &Skill{}, &Administrator{}, &CommandJob{}, &Listener{}, &Macro{}, &ChatMessage{}, &AuditEvent{}); err != nil {
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
 	if err := seedDatabase(db); err != nil {
@@ -79,6 +83,10 @@ func (s *Server) routes() *gin.Engine {
 		api.POST("/administrators", s.createAdministrator)
 		api.GET("/commands", s.listCommands)
 		api.POST("/commands", s.createCommand)
+		api.GET("/listeners", s.listListeners)
+		api.POST("/listeners", s.createListener)
+		api.POST("/listeners/:id/certificates", s.uploadListenerCertificates)
+		api.GET("/macros", s.listMacros)
 		api.GET("/agent/messages", s.listMessages)
 		api.GET("/agent/status", s.agentStatus)
 		api.POST("/agent/chat", s.chat)
