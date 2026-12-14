@@ -10,11 +10,12 @@ import (
 func main() {
 	databasePath := envOr("DATABASE_PATH", "nidhogg.db")
 	server, err := app.NewServer(app.Config{
-		DatabasePath:  databasePath,
-		AIBaseURL:     os.Getenv("AI_BASE_URL"),
-		AIAPIKey:      os.Getenv("AI_API_KEY"),
-		AIModel:       envOr("AI_MODEL", "nidhogg-operator"),
-		AllowedOrigin: envOr("ALLOWED_ORIGIN", "http://localhost:3000"),
+		DatabasePath:           databasePath,
+		AIBaseURL:              os.Getenv("AI_BASE_URL"),
+		AIAPIKey:               os.Getenv("AI_API_KEY"),
+		AIModel:                envOr("AI_MODEL", "nidhogg-operator"),
+		AllowedOrigin:          envOr("ALLOWED_ORIGIN", "http://localhost:3000"),
+		CertificateStoragePath: envOr("CERTIFICATE_STORAGE_PATH", "/data/listener-certs"),
 	})
 	if err != nil {
 		log.Fatalf("initialize server: %v", err)

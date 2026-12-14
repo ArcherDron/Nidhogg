@@ -59,6 +59,58 @@ func seedDatabase(db *gorm.DB) error {
 		}
 	}
 
+	listeners := []Listener{
+		{
+			ID: "lst-aurora-https", Name: "Primary HTTPS ingress", Protocol: "https", Status: "draft",
+			BindAddress: "0.0.0.0", Port: 8443, PublicHost: "control.nidhogg.local", TLSMode: "external",
+			CertificateStatus: "missing",
+			Parameters:        map[string]any{"path": "/agent/connect", "idleTimeoutSeconds": 90, "maxBodyBytes": 1048576},
+			CreatedBy:         "alex@nidhogg.local",
+		},
+		{
+			ID: "lst-aurora-wss", Name: "Realtime WSS channel", Protocol: "wss", Status: "draft",
+			BindAddress: "127.0.0.1", Port: 9443, PublicHost: "stream.nidhogg.local", TLSMode: "automatic",
+			CertificateStatus: "not_required",
+			Parameters:        map[string]any{"path": "/realtime", "pingIntervalSeconds": 25, "maxMessageBytes": 262144},
+			CreatedBy:         "alex@nidhogg.local",
+		},
+	}
+	for _, listener := range listeners {
+		if err := db.Where("id = ?", listener.ID).FirstOrCreate(&listener).Error; err != nil {
+			return err
+		}
+	}
+
+	macros := []Macro{
+		{Name: "agent.id", Kind: "variable", Description: "The enrolled agent identity at connection time.", Template: "{{ agent.id }}", Enabled: true, CreatedBy: "system"},
+		{Name: "request.job_type", Kind: "variable", Description: "The type of work requested from the agent.", Template: "{{ request.job_type }}", Enabled: true, CreatedBy: "system"},
+		{Name: "request.job_id", Kind: "variable", Description: "The identifier of the current request.", Template: "{{ request.job_id }}", Enabled: true, CreatedBy: "system"},
+		{Name: "request.data", Kind: "variable", Description: "The request payload supplied to the agent.", Template: "{{ request.data }}", Enabled: true, CreatedBy: "system"},
+		{Name: "answer.job_id", Kind: "variable", Description: "The job identifier returned in an agent answer.", Template: "{{ answer.job_id }}", Enabled: true, CreatedBy: "system"},
+		{Name: "answer.data", Kind: "variable", Description: "The response payload returned by the agent.", Template: "{{ answer.data }}", Enabled: true, CreatedBy: "system"},
+		{Name: "b64encode", Kind: "macro", Description: "Encode a value as standard base64.", Template: "{{ b64encode(request.data) }}", Enabled: true, CreatedBy: "system"},
+		{Name: "b64decode", Kind: "macro", Description: "Decode a standard base64 value.", Template: "{{ b64decode(request.data) }}", Enabled: true, CreatedBy: "system"},
+		{Name: "b64encode_url", Kind: "macro", Description: "Encode a value as URL-safe base64.", Template: "{{ b64encode_url(request.data) }}", Enabled: true, CreatedBy: "system"},
+		{Name: "b64decode_url", Kind: "macro", Description: "Decode a URL-safe base64 value.", Template: "{{ b64decode_url(request.data) }}", Enabled: true, CreatedBy: "system"},
+		{Name: "xor", Kind: "macro", Description: "XOR a value with a supplied key.", Template: "{{ xor(\"abcd\", request.data) }}", Enabled: true, CreatedBy: "system"},
+		{Name: "random_char", Kind: "macro", Description: "Generate a random string with the requested length.", Template: "{{ random_char(16) }}", Enabled: true, CreatedBy: "system"},
+	}
+	fixedMacroNames := make([]string, 0, len(macros))
+	for _, macro := range macros {
+		fixedMacroNames = append(fixedMacroNames, macro.Name)
+	}
+	if err := db.Where("name NOT IN ?", fixedMacroNames).Delete(&Macro{}).Error; err != nil {
+		return err
+	}
+	for _, macro := range macros {
+		if err := db.Where("name = ?", macro.Name).Assign(map[string]any{
+			"kind": macro.Kind, "description": macro.Description, "template": macro.Template,
+			"enabled": true, "created_by": "system",
+		}).FirstOrCreate(&macro).Error; err != nil {
+			return err
+		}
+	}
+
 	var messageCount int64
 	if err := db.Model(&ChatMessage{}).Count(&messageCount).Error; err != nil {
 		return err

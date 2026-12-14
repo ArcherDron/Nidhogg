@@ -46,6 +46,40 @@ type CommandJob struct {
 	CreatedAt   time.Time `json:"createdAt"`
 }
 
+type Listener struct {
+	ID                     string         `json:"id" gorm:"primaryKey"`
+	Name                   string         `json:"name"`
+	Protocol               string         `json:"protocol"`
+	Status                 string         `json:"status"`
+	BindAddress            string         `json:"bindAddress"`
+	Port                   int            `json:"port"`
+	PublicHost             string         `json:"publicHost"`
+	TLSMode                string         `json:"tlsMode"`
+	CertificateStatus      string         `json:"certificateStatus"`
+	CertificateFileName    string         `json:"certificateFileName,omitempty"`
+	PrivateKeyFileName     string         `json:"privateKeyFileName,omitempty"`
+	CertificateFileSize    int64          `json:"certificateFileSize,omitempty"`
+	PrivateKeyFileSize     int64          `json:"privateKeyFileSize,omitempty"`
+	CertificateStoragePath string         `json:"-"`
+	PrivateKeyStoragePath  string         `json:"-"`
+	Parameters             map[string]any `json:"parameters" gorm:"serializer:json;type:text"`
+	CreatedBy              string         `json:"createdBy"`
+	CreatedAt              time.Time      `json:"createdAt"`
+	UpdatedAt              time.Time      `json:"updatedAt"`
+}
+
+type Macro struct {
+	ID          uint      `json:"id" gorm:"primaryKey"`
+	Name        string    `json:"name" gorm:"uniqueIndex"`
+	Kind        string    `json:"kind"`
+	Description string    `json:"description"`
+	Template    string    `json:"template"`
+	Enabled     bool      `json:"enabled"`
+	CreatedBy   string    `json:"createdBy"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
 type ChatMessage struct {
 	ID        uint      `json:"id" gorm:"primaryKey"`
 	Role      string    `json:"role"`

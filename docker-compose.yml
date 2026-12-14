@@ -4,6 +4,7 @@ services:
     environment:
       PORT: 8080
       DATABASE_PATH: /data/nidhogg.db
+      CERTIFICATE_STORAGE_PATH: /data/listener-certs
       ALLOWED_ORIGIN: ${PUBLIC_WEB_URL:-http://localhost:3000}
       AI_BASE_URL: ${AI_BASE_URL:-}
       AI_API_KEY: ${AI_API_KEY:-}

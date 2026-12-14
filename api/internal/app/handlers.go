@@ -1,13 +1,19 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"mime/multipart"
 )
 
 func (s *Server) dashboard(c *gin.Context) {
@@ -189,6 +195,192 @@ func (s *Server) createCommand(c *gin.Context) {
 	}
 	s.db.Create(&AuditEvent{Actor: job.RequestedBy, Action: "command.created", Resource: job.ID})
 	c.JSON(http.StatusAccepted, job)
+}
+
+func (s *Server) listListeners(c *gin.Context) {
+	var listeners []Listener
+	if err := s.db.Order("created_at desc").Find(&listeners).Error; err != nil {
+		respondDatabaseError(c, err)
+		return
+	}
+	for index := range listeners {
+		if listeners[index].CertificateStatus == "" {
+			listeners[index].CertificateStatus = map[bool]string{true: "missing", false: "not_required"}[listeners[index].TLSMode == "external"]
+		}
+	}
+	c.JSON(http.StatusOK, listeners)
+}
+
+func (s *Server) createListener(c *gin.Context) {
+	var payload struct {
+		Name        string         `json:"name" binding:"required"`
+		Protocol    string         `json:"protocol" binding:"required,oneof=https wss quic"`
+		BindAddress string         `json:"bindAddress"`
+		Port        int            `json:"port" binding:"required"`
+		PublicHost  string         `json:"publicHost"`
+		TLSMode     string         `json:"tlsMode"`
+		Parameters  map[string]any `json:"parameters"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name, protocol and a valid port are required"})
+		return
+	}
+
+	payload.Name = strings.TrimSpace(payload.Name)
+	payload.BindAddress = strings.TrimSpace(payload.BindAddress)
+	payload.PublicHost = strings.TrimSpace(payload.PublicHost)
+	payload.TLSMode = strings.TrimSpace(payload.TLSMode)
+	if len(payload.Name) < 2 || len(payload.Name) > 80 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "listener name must be between 2 and 80 characters"})
+		return
+	}
+	if payload.Port < 1 || payload.Port > 65535 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "port must be between 1 and 65535"})
+		return
+	}
+	if payload.BindAddress == "" {
+		payload.BindAddress = "0.0.0.0"
+	}
+	if payload.TLSMode == "" {
+		payload.TLSMode = "automatic"
+	}
+	if payload.TLSMode != "automatic" && payload.TLSMode != "provided" && payload.TLSMode != "external" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported TLS mode"})
+		return
+	}
+	if len(payload.Parameters) > 24 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "a listener can have at most 24 custom parameters"})
+		return
+	}
+	if payload.Parameters == nil {
+		payload.Parameters = map[string]any{}
+	}
+
+	certificateStatus := "not_required"
+	if payload.TLSMode == "external" {
+		certificateStatus = "missing"
+	}
+	listener := Listener{
+		ID: uuid.NewString(), Name: payload.Name, Protocol: payload.Protocol, Status: "draft",
+		BindAddress: payload.BindAddress, Port: payload.Port, PublicHost: payload.PublicHost,
+		TLSMode: payload.TLSMode, CertificateStatus: certificateStatus, Parameters: payload.Parameters, CreatedBy: "alex@nidhogg.local",
+	}
+	if err := s.db.Create(&listener).Error; err != nil {
+		respondDatabaseError(c, err)
+		return
+	}
+	s.db.Create(&AuditEvent{Actor: listener.CreatedBy, Action: "listener.created", Resource: listener.ID})
+	c.JSON(http.StatusCreated, listener)
+}
+
+const maxListenerCertificateSize int64 = 5 << 20
+
+func (s *Server) uploadListenerCertificates(c *gin.Context) {
+	var listener Listener
+	if err := s.db.First(&listener, "id = ?", c.Param("id")).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "listener not found"})
+		return
+	}
+	if listener.TLSMode != "external" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "certificate files are only used with external TLS material"})
+		return
+	}
+
+	certificate, err := c.FormFile("certificate")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "certificate file is required"})
+		return
+	}
+	privateKey, err := c.FormFile("privateKey")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "private key file is required"})
+		return
+	}
+	if !validCertificateFile(certificate.Filename) || !validCertificateFile(privateKey.Filename) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "certificate files must use PEM, CRT, CER, KEY, P12 or PFX extensions"})
+		return
+	}
+	if certificate.Size < 1 || certificate.Size > maxListenerCertificateSize || privateKey.Size < 1 || privateKey.Size > maxListenerCertificateSize {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "each certificate file must be smaller than 5 MB"})
+		return
+	}
+
+	storageDirectory := filepath.Join(s.config.CertificateStoragePath, listener.ID)
+	if err := os.MkdirAll(storageDirectory, 0o700); err != nil {
+		respondDatabaseError(c, err)
+		return
+	}
+	certificatePath := filepath.Join(storageDirectory, uuid.NewString()+"-certificate"+strings.ToLower(filepath.Ext(certificate.Filename)))
+	privateKeyPath := filepath.Join(storageDirectory, uuid.NewString()+"-private-key"+strings.ToLower(filepath.Ext(privateKey.Filename)))
+	if _, _, err := persistListenerFile(certificate, certificatePath); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "could not store certificate file"})
+		return
+	}
+	if _, _, err := persistListenerFile(privateKey, privateKeyPath); err != nil {
+		_ = os.Remove(certificatePath)
+		c.JSON(http.StatusBadRequest, gin.H{"error": "could not store private key file"})
+		return
+	}
+
+	listener.CertificateStatus = "uploaded"
+	listener.CertificateFileName = filepath.Base(certificate.Filename)
+	listener.PrivateKeyFileName = filepath.Base(privateKey.Filename)
+	listener.CertificateFileSize = certificate.Size
+	listener.PrivateKeyFileSize = privateKey.Size
+	listener.CertificateStoragePath = certificatePath
+	listener.PrivateKeyStoragePath = privateKeyPath
+	if err := s.db.Save(&listener).Error; err != nil {
+		_ = os.Remove(certificatePath)
+		_ = os.Remove(privateKeyPath)
+		respondDatabaseError(c, err)
+		return
+	}
+	s.db.Create(&AuditEvent{Actor: "alex@nidhogg.local", Action: "listener.certificates_uploaded", Resource: listener.ID})
+	c.JSON(http.StatusOK, listener)
+}
+
+func validCertificateFile(filename string) bool {
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".pem", ".crt", ".cer", ".key", ".p12", ".pfx":
+		return true
+	default:
+		return false
+	}
+}
+
+func persistListenerFile(header *multipart.FileHeader, destination string) (int64, string, error) {
+	source, err := header.Open()
+	if err != nil {
+		return 0, "", err
+	}
+	defer source.Close()
+
+	target, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return 0, "", err
+	}
+	defer target.Close()
+
+	digest := sha256.New()
+	written, err := io.Copy(io.MultiWriter(target, digest), io.LimitReader(source, maxListenerCertificateSize+1))
+	if err != nil {
+		_ = os.Remove(destination)
+		return 0, "", err
+	}
+	if written > maxListenerCertificateSize {
+		_ = os.Remove(destination)
+		return 0, "", os.ErrInvalid
+	}
+	return written, hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+func (s *Server) listMacros(c *gin.Context) {
+	var macros []Macro
+	if err := s.db.Order("kind, name").Find(&macros).Error; err != nil {
+		respondDatabaseError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, macros)
 }
 
 func respondDatabaseError(c *gin.Context, _ error) {
