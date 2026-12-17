@@ -43,6 +43,27 @@ func TestTransportEnvelopeCarriesServicePacket(t *testing.T) {
 	}
 }
 
+func TestServiceRequestEnvelopeRoundTrip(t *testing.T) {
+	request := ServiceRequest{MsgID: "service-2", JobType: "echo", Data: []byte("payload")}
+	message, err := NewServiceRequestEnvelope("agent-1", "transport-2", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseData, err := json.Marshal(ClientResponse{MsgID: request.MsgID, Data: request.Data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseMessage := message
+	responseMessage.Data = responseData
+	response, err := responseMessage.DecodeClientResponse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.MsgID != request.MsgID || string(response.Data) != string(request.Data) {
+		t.Fatalf("unexpected response: %+v", response)
+	}
+}
+
 func TestAgentPacketValidationRejectsMissingFields(t *testing.T) {
 	for _, request := range []ServiceRequest{
 		{JobType: "echo"},

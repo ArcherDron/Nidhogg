@@ -51,6 +51,34 @@ func (message TransportMessage) DecodeServiceRequest() (ServiceRequest, error) {
 	return request, nil
 }
 
+func NewServiceRequestEnvelope(clientID, transportMsgID string, request ServiceRequest) (TransportMessage, error) {
+	if strings.TrimSpace(clientID) == "" || strings.TrimSpace(transportMsgID) == "" {
+		return TransportMessage{}, errors.New("client_id and msg_id cannot be empty")
+	}
+	if err := request.Validate(); err != nil {
+		return TransportMessage{}, err
+	}
+	data, err := json.Marshal(request)
+	if err != nil {
+		return TransportMessage{}, err
+	}
+	return TransportMessage{ClientID: clientID, MsgID: transportMsgID, Data: data}, nil
+}
+
+func (message TransportMessage) DecodeClientResponse() (ClientResponse, error) {
+	if err := message.Validate(); err != nil {
+		return ClientResponse{}, err
+	}
+	var response ClientResponse
+	if err := json.Unmarshal(message.Data, &response); err != nil {
+		return ClientResponse{}, err
+	}
+	if err := response.Validate(); err != nil {
+		return ClientResponse{}, err
+	}
+	return response, nil
+}
+
 func (response ClientResponse) Encode() ([]byte, error) {
 	return json.Marshal(response)
 }
