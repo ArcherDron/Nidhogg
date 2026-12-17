@@ -26,6 +26,33 @@ type TerminalResult struct {
 	ExitCode *int   `json:"exitCode,omitempty"`
 }
 
+type TerminalResultSequencer struct {
+	latest *TerminalResult
+}
+
+func (sequencer *TerminalResultSequencer) Accept(result TerminalResult) (bool, error) {
+	if err := result.Validate(); err != nil {
+		return false, err
+	}
+	if sequencer.latest != nil {
+		previous := sequencer.latest
+		sameExitCode := (previous.ExitCode == nil && result.ExitCode == nil) ||
+			(previous.ExitCode != nil && result.ExitCode != nil && *previous.ExitCode == *result.ExitCode)
+		if result.Sequence == previous.Sequence &&
+			result.Status == previous.Status &&
+			result.Output == previous.Output &&
+			sameExitCode {
+			return false, nil
+		}
+		if result.Sequence != previous.Sequence+1 {
+			return false, errors.New("terminal result sequence is out of order")
+		}
+	}
+	copy := result
+	sequencer.latest = &copy
+	return true, nil
+}
+
 func (result TerminalResult) Validate() error {
 	if result.Sequence < 1 {
 		return errors.New("terminal result sequence must start at 1")

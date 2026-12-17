@@ -23,3 +23,24 @@ func TestTerminalResultRejectsInvalidSequenceAndStatus(t *testing.T) {
 		t.Fatal("expected status rejection")
 	}
 }
+
+func TestTerminalResultSequencer(t *testing.T) {
+	sequencer := TerminalResultSequencer{}
+	first := TerminalResult{Sequence: 1, Status: "running", Output: "partial"}
+	accepted, err := sequencer.Accept(first)
+	if err != nil || !accepted {
+		t.Fatalf("first result not accepted: %v", err)
+	}
+	accepted, err = sequencer.Accept(first)
+	if err != nil || accepted {
+		t.Fatalf("duplicate result was not idempotent: accepted=%v err=%v", accepted, err)
+	}
+	if _, err := sequencer.Accept(TerminalResult{Sequence: 3, Status: "running"}); err == nil {
+		t.Fatal("expected sequence gap rejection")
+	}
+	code := 0
+	accepted, err = sequencer.Accept(TerminalResult{Sequence: 2, Status: "completed", Output: "done", ExitCode: &code})
+	if err != nil || !accepted {
+		t.Fatalf("final result not accepted: %v", err)
+	}
+}
