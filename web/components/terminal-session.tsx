@@ -1,12 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Check, ChevronDown, CornerDownLeft, Eraser, Terminal as TerminalIcon, X } from "lucide-react";
+import { Check, ChevronDown, CornerDownLeft, Eraser, PackageCheck, Terminal as TerminalIcon, X } from "lucide-react";
 import { api } from "@/lib/api";
-import type { TerminalCapabilities, TerminalSessionDetails } from "@/lib/types";
+import type { Skill, TerminalCapabilities, TerminalCommand, TerminalSessionDetails } from "@/lib/types";
 import { ErrorNotice, errorMessage } from "./management-ui";
 
-export function TerminalSession({ clientId, hostname, onClose }: { clientId: string; hostname: string; onClose: () => void }) {
+type LocalBofyCommand = {
+  id: string;
+  sessionId: string;
+  clientId: string;
+  shell: "BOFY";
+  command: string;
+  status: "staged" | "failed";
+  output: string;
+  exitCode: number | null;
+  sequence: number;
+  requestedBy: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+function isBofyInput(value: string) {
+  return /^#bofy(?:\s|$)/i.test(value);
+}
+
+export function TerminalSession({ clientId, hostname, skills, onClose }: { clientId: string; hostname: string; skills: Skill[]; onClose: () => void }) {
   const [capabilities, setCapabilities] = useState<TerminalCapabilities | null>(null);
   const [shell, setShell] = useState("");
   const [session, setSession] = useState<TerminalSessionDetails | null>(null);
@@ -15,10 +34,13 @@ export function TerminalSession({ clientId, hostname, onClose }: { clientId: str
   const [historyDraft, setHistoryDraft] = useState("");
   const [hiddenCommandIds, setHiddenCommandIds] = useState<Set<string>>(new Set());
   const [interruptedCommands, setInterruptedCommands] = useState<Map<string, string>>(new Map());
+  const [localBofyCommands, setLocalBofyCommands] = useState<LocalBofyCommand[]>([]);
+  const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const outputRef = useRef<HTMLDivElement>(null);
+  const localCommandSequence = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -45,11 +67,11 @@ export function TerminalSession({ clientId, hostname, onClose }: { clientId: str
     return () => window.clearInterval(timer);
   }, [refreshSession, session]);
   const lastCommand = session?.commands[session.commands.length - 1];
-  const lastCommandOutput = lastCommand?.output;
+  const lastLocalCommand = localBofyCommands[localBofyCommands.length - 1];
   useEffect(() => {
     const output = outputRef.current;
     if (output) output.scrollTop = output.scrollHeight;
-  }, [session?.commands.length, lastCommandOutput]);
+  }, [session?.commands.length, lastCommand?.output, localBofyCommands.length, lastLocalCommand?.output]);
 
   async function openSession() {
     if (!shell) return;
@@ -66,6 +88,50 @@ export function TerminalSession({ clientId, hostname, onClose }: { clientId: str
     event.preventDefault();
     const value = command.trim();
     if (!session || !value) return;
+    if (isBofyInput(value)) {
+      const createdAt = new Date().toISOString();
+      const match = value.match(/^#bofy\s+(.+?)\s+--(?:\s*([\s\S]*))?$/i);
+      const moduleName = match?.[1]?.trim() ?? "";
+      const parameter = match?.[2]?.trim() ?? "";
+      const selectedModule = skills.find((skill) => skill.enabled && skill.name.toLowerCase() === moduleName.toLowerCase());
+      let output: string;
+      let status: LocalBofyCommand["status"];
+      if (!match) {
+        status = "failed";
+        output = "Usage: #bofy <bofy_name> -- <parameter>";
+      } else if (!selectedModule) {
+        status = "failed";
+        output = `Unknown BOFY module "${moduleName}". Pick an enabled module from the suggestions.`;
+      } else if (!parameter) {
+        status = "failed";
+        output = "Add a parameter after --. Usage: #bofy <bofy_name> -- <parameter>";
+      } else {
+        status = "staged";
+        output = `BOFY "${selectedModule.name}" staged locally for ${hostname}.\nParameters: ${parameter}.\nFrontend preview only — not delivered to or executed by the agent.`;
+      }
+      const now = new Date().toISOString();
+      const id = `bofy-${++localCommandSequence.current}`;
+      setLocalBofyCommands((current) => [...current, {
+        id,
+        sessionId: session.session.id,
+        clientId,
+        shell: "BOFY",
+        command: value,
+        status,
+        output,
+        exitCode: status === "failed" ? 2 : 0,
+        sequence: session.commands.length + localBofyCommands.length + 1,
+        requestedBy: session.session.ownerEmail,
+        createdAt,
+        updatedAt: now,
+      }]);
+      setCommand("");
+      setHistoryIndex(-1);
+      setHistoryDraft("");
+      setActiveSuggestionIndex(0);
+      window.setTimeout(() => inputRef.current?.focus(), 0);
+      return;
+    }
     setBusy(true); setError(null);
     try {
       const created = await api.createTerminalCommand(session.session.id, value);
@@ -92,11 +158,27 @@ export function TerminalSession({ clientId, hostname, onClose }: { clientId: str
     }
     if (event.ctrlKey && event.key.toLowerCase() === "l") {
       event.preventDefault();
-      setHiddenCommandIds(new Set(session.commands.map((item) => item.id)));
+      setHiddenCommandIds(new Set(displayCommands.map((item) => item.id)));
       return;
     }
     if (event.target !== inputRef.current) return;
-    const history = session.commands.map((item) => item.command);
+    if (suggestions.length && event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveSuggestionIndex((index) => (index + 1) % suggestions.length);
+      return;
+    }
+    if (suggestions.length && event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveSuggestionIndex((index) => (index - 1 + suggestions.length) % suggestions.length);
+      return;
+    }
+    if (suggestions.length && (event.key === "Tab" || event.key === "Enter")) {
+      event.preventDefault();
+      const selectedSuggestion = suggestions[activeSuggestionIndex] ?? suggestions[0];
+      if (selectedSuggestion) selectSuggestion(selectedSuggestion);
+      return;
+    }
+    const history = displayCommands.map((item) => item.command);
     if (event.key === "ArrowUp") {
       if (!history.length) return;
       event.preventDefault();
@@ -117,13 +199,27 @@ export function TerminalSession({ clientId, hostname, onClose }: { clientId: str
     }
   }
 
+  const bofySuggestionQuery = command.match(/^#bofy(?:\s+)?(.*)$/i);
+  const suggestions = bofySuggestionQuery && !bofySuggestionQuery[1].includes("--")
+    ? skills.filter((skill) => skill.enabled && skill.name.toLowerCase().startsWith(bofySuggestionQuery[1].trim().toLowerCase()))
+    : [];
+
+  function selectSuggestion(skill: Skill) {
+    const nextCommand = `#bofy ${skill.name} -- `;
+    setCommand(nextCommand);
+    setActiveSuggestionIndex(0);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  }
+
   function clearScreen() {
     if (!session) return;
-    setHiddenCommandIds(new Set(session.commands.map((item) => item.id)));
+    setHiddenCommandIds(new Set(displayCommands.map((item) => item.id)));
     inputRef.current?.focus();
   }
 
-  const visibleCommands = session?.commands.filter((item) => !hiddenCommandIds.has(item.id)) ?? [];
+  const displayCommands: Array<TerminalCommand | LocalBofyCommand> = [...(session?.commands ?? []), ...localBofyCommands]
+    .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  const visibleCommands = displayCommands.filter((item) => !hiddenCommandIds.has(item.id));
   const prompt = shell === "cmd" ? "C:\\>" : "PS>";
 
   async function closeSession() {
@@ -163,18 +259,26 @@ export function TerminalSession({ clientId, hostname, onClose }: { clientId: str
         <div><small>↑↓ history</small><small>Ctrl+C interrupt locally</small><small>Ctrl+L clear</small><button className="terminal-clear-button" onClick={clearScreen}><Eraser size={13} /> Clear</button></div>
       </div>
       <div ref={outputRef} className="terminal-output" role="log" aria-live="polite">
-        {visibleCommands.length === 0 ? <div className="terminal-empty"><TerminalIcon size={22} /><span>{session.commands.length ? "Screen cleared" : "Ready for input"}</span><small>Type a command below and press Enter</small></div> : visibleCommands.map((item) => <article key={item.id}>
-          <div className="terminal-command-line"><span className="terminal-prompt">{item.shell === "cmd" ? "C:\\>" : "PS>"}</span><code>{item.command}</code></div>
+        {visibleCommands.length === 0 ? <div className="terminal-empty"><TerminalIcon size={22} /><span>{displayCommands.length ? "Screen cleared" : "Ready for input"}</span><small>Type a command below and press Enter</small></div> : visibleCommands.map((item) => <article key={item.id}>
+          <div className="terminal-command-line"><span className="terminal-prompt">{item.shell === "BOFY" ? "BOFY>" : item.shell === "cmd" ? "C:\\>" : "PS>"}</span><code>{item.command}</code></div>
           <pre>{interruptedCommands.has(item.id) ? `${interruptedCommands.get(item.id) ? `${interruptedCommands.get(item.id)}\n` : ""}⟦Stopped waiting in this terminal. The agent may still be running this command.⟧` : item.output || "Waiting for agent output…"}</pre>
-          <small className={`terminal-command-status ${interruptedCommands.has(item.id) ? "interrupted" : item.status}`}><i />{interruptedCommands.has(item.id) ? "interrupted locally" : item.status}{!interruptedCommands.has(item.id) && item.exitCode !== null ? ` · exit ${item.exitCode}` : ""}{item.status === "completed" && !interruptedCommands.has(item.id) && <Check size={12} />}</small>
+          <small className={`terminal-command-status ${interruptedCommands.has(item.id) ? "interrupted" : item.status}`}><i />{interruptedCommands.has(item.id) ? "interrupted locally" : item.status === "staged" ? "staged locally" : item.status}{!interruptedCommands.has(item.id) && item.exitCode !== null ? ` · exit ${item.exitCode}` : ""}{item.status === "completed" && !interruptedCommands.has(item.id) && <Check size={12} />}{item.status === "staged" && <PackageCheck size={12} />}</small>
         </article>)}
       </div>
-      <form className="terminal-command-form" onSubmit={sendCommand}>
-        <span className="terminal-prompt" aria-hidden="true">{prompt}</span>
-        <input ref={inputRef} aria-label="Terminal command" autoComplete="off" autoCapitalize="off" spellCheck={false} value={command} onChange={(event) => { setCommand(event.target.value); setHistoryIndex(-1); }} placeholder="Type a command and press Enter" disabled={busy || session.session.status !== "open"} />
-        <button className="terminal-send-button" aria-label="Send command" title="Send command (Enter)" disabled={busy || !command.trim() || session.session.status !== "open"}><CornerDownLeft size={16} /></button>
-      </form>
-      <div className="terminal-footer"><span>{session.commands.length} command{session.commands.length === 1 ? "" : "s"} · persistent session</span><span>Enter send · ↑↓ history · Ctrl+C local interrupt · Ctrl+L clear</span></div>
+      <div className="terminal-input-wrap">
+        {suggestions.length > 0 && <div id="terminal-bofy-suggestions" className="terminal-bofy-suggestions" role="listbox" aria-label="BOFY module suggestions">
+          <div className="terminal-bofy-suggestions-heading">BOFY modules <small>↑↓ navigate · Enter/Tab select</small></div>
+          {suggestions.map((skill, index) => <button id={`terminal-bofy-option-${skill.id}`} key={skill.id} type="button" role="option" aria-selected={index === activeSuggestionIndex} className={index === activeSuggestionIndex ? "active" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => selectSuggestion(skill)}>
+            <span><strong>{skill.name}</strong><small>{skill.description}</small></span><i>{skill.category}</i>
+          </button>)}
+        </div>}
+        <form className="terminal-command-form" onSubmit={sendCommand}>
+          <span className="terminal-prompt" aria-hidden="true">{prompt}</span>
+          <input ref={inputRef} role="combobox" aria-label="Terminal command" aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-haspopup="listbox" aria-controls="terminal-bofy-suggestions" aria-activedescendant={suggestions[activeSuggestionIndex] ? `terminal-bofy-option-${suggestions[activeSuggestionIndex].id}` : undefined} autoComplete="off" autoCapitalize="off" spellCheck={false} value={command} onChange={(event) => { setCommand(event.target.value); setHistoryIndex(-1); setActiveSuggestionIndex(0); }} placeholder="Command or #bofy <name> -- <parameter>" disabled={busy || session.session.status !== "open"} />
+          <button className="terminal-send-button" aria-label="Send command" title="Send command (Enter)" disabled={busy || !command.trim() || session.session.status !== "open"}><CornerDownLeft size={16} /></button>
+        </form>
+      </div>
+      <div className="terminal-footer"><span>{displayCommands.length} command{displayCommands.length === 1 ? "" : "s"} · persistent session</span><span>#bofy &lt;name&gt; -- &lt;parameter&gt; · ↑↓ history · Ctrl+C local interrupt · Ctrl+L clear</span></div>
     </div>}
   </section>;
 }
