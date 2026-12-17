@@ -82,6 +82,18 @@ long-running socket outside the Gin API listener.
 
 Result sequences start at 1 and increase by one. Output is a cumulative snapshot, capped at 1 MiB per task. Exact retries are idempotent; stale/out-of-order updates are rejected. Terminal status is `completed`, `failed`, or `cancelled`; completed/failed results require `exitCode` (zero for completed). A disconnected agent's running task is not automatically re-executed, avoiding duplicate side effects.
 
+The Rust repository includes a tiny panel test agent. Build it with the
+`panel` feature, then run it with an enrolled device credential:
+
+```text
+nidhogg-agent.exe --panel-url http://localhost:8080 \
+  --credential <device-credential> --once
+```
+
+The agent reports shell capabilities, claims at most one terminal command,
+executes it locally, posts cumulative results, and exits. It is intended for
+local protocol testing and is not yet a production service.
+
 Disabled listeners stop enrollment and new task claims. Existing agents can still report results/telemetry and acknowledge cancellation. Disabling an owner account blocks its agent credentials and revokes unused bootstrap tokens.
 
 Operator API additions:
