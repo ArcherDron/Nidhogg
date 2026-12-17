@@ -101,6 +101,8 @@ func (s *Server) routes() *gin.Engine {
 	devices.POST("/terminal/claim", s.requireDevice(), s.claimTerminalCommand)
 	devices.GET("/terminal/commands/:id", s.requireDevice(), s.terminalCommandStatus)
 	devices.POST("/terminal/commands/:id/results", s.requireDevice(), s.reportTerminalResult)
+	devices.POST("/jobs/request", s.requireDevice(), s.requestConversationJob)
+	devices.POST("/jobs/:id/result", s.requireDevice(), s.reportConversationResult)
 	devices.POST("/files/claim", s.requireDevice(), s.claimFileJob)
 	devices.POST("/files/jobs/:id/results", s.requireDevice(), s.reportFileJobResult)
 
