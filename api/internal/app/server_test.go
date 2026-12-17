@@ -75,6 +75,38 @@ func TestCreateFleetCommandRequiresApproval(t *testing.T) {
 	}
 }
 
+func TestAuditEventsRequireSuperuser(t *testing.T) {
+	server := testServer(t)
+	if err := server.db.Create(&AuditEvent{Actor: "nora@nidhogg.local", Action: "listener.created", Resource: "listener-1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	normalUser := loginCookie(t, server, "nora@nidhogg.local")
+	denied := httptest.NewRecorder()
+	deniedRequest := httptest.NewRequest(http.MethodGet, "/api/v1/audit-events", nil)
+	deniedRequest.AddCookie(normalUser)
+	server.Router().ServeHTTP(denied, deniedRequest)
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("GET /audit-events for normal user status = %d, want %d", denied.Code, http.StatusForbidden)
+	}
+
+	superuser := loginCookie(t, server, "alex@nidhogg.local")
+	allowed := httptest.NewRecorder()
+	allowedRequest := httptest.NewRequest(http.MethodGet, "/api/v1/audit-events?actor=nora%40nidhogg.local", nil)
+	allowedRequest.AddCookie(superuser)
+	server.Router().ServeHTTP(allowed, allowedRequest)
+	if allowed.Code != http.StatusOK {
+		t.Fatalf("GET /audit-events for superuser status = %d, want %d: %s", allowed.Code, http.StatusOK, allowed.Body.String())
+	}
+	var events []AuditEvent
+	if err := json.Unmarshal(allowed.Body.Bytes(), &events); err != nil {
+		t.Fatalf("decode audit events: %v", err)
+	}
+	if len(events) != 1 || events[0].Actor != "nora@nidhogg.local" {
+		t.Fatalf("audit events = %+v, want the filtered event", events)
+	}
+}
+
 func TestCreateListener(t *testing.T) {
 	server := testServer(t)
 	cookie := loginCookie(t, server, "alex@nidhogg.local")

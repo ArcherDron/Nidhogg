@@ -1,4 +1,4 @@
-import type { Administrator, AgentStatus, ChatMessage, Client, ClientDetails, CommandJob, CommandDetails, DashboardData, EnrollmentToken, FileJob, FileOperation, InvitationDelivery, Listener, ListenerInput, Macro, Skill, TerminalCapabilities, TerminalCommand, TerminalSession, TerminalSessionDetails, UserRole } from "./types";
+import type { Administrator, AgentStatus, AuditEvent, ChatMessage, Client, ClientDetails, CommandJob, CommandDetails, DashboardData, EnrollmentToken, FileJob, FileOperation, InvitationDelivery, Listener, ListenerInput, Macro, Skill, TerminalCapabilities, TerminalCommand, TerminalSession, TerminalSessionDetails, UserRole } from "./types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080/api/v1";
 export class ApiError extends Error {
@@ -33,6 +33,7 @@ export const api = {
   clients: () => request<Client[]>("/clients"),
   skills: () => request<Skill[]>("/skills"),
   administrators: () => request<Administrator[]>("/administrators"),
+  auditEvents: (actor?: string, signal?: AbortSignal) => request<AuditEvent[]>(`/audit-events${actor ? `?actor=${encodeURIComponent(actor)}` : ""}`, { signal }),
   commands: (signal?: AbortSignal) => request<CommandJob[]>("/commands", { signal }),
   listeners: () => request<Listener[]>("/listeners"),
   createListener: (payload: ListenerInput) => request<Listener>("/listeners", { method: "POST", body: JSON.stringify(payload) }),

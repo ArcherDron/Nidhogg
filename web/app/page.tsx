@@ -16,6 +16,7 @@ import {
   Fingerprint,
   Gauge,
   HardDrive,
+  History,
   LayoutDashboard,
   LockKeyhole,
   Menu,
@@ -45,6 +46,7 @@ import { CommandStream } from "@/components/command-stream";
 import { EnrollmentDialog } from "@/components/enrollment";
 import { OperatorDetails } from "@/components/operator-details";
 import { AgentDetails } from "@/components/agent-details";
+import { UserLogs } from "@/components/user-logs";
 import type { Administrator, AgentStatus, ChatMessage, Client, CommandJob, DashboardData, Listener, ListenerProtocol, ListenerTLSMode, Macro, Skill, View } from "@/lib/types";
 
 const now = new Date().toISOString();
@@ -112,6 +114,7 @@ const navItems: Array<{ id: View; label: string; icon: typeof Activity }> = [
   { id: "listeners", label: "Transport listeners", icon: Radio },
   { id: "skills", label: "Capability arsenal", icon: SlidersHorizontal },
   { id: "administrators", label: "Operators", icon: Users },
+  { id: "audit", label: "User logs", icon: History },
 ];
 
 const viewMeta: Record<View, { eyebrow: string; title: string; description: string }> = {
@@ -122,6 +125,7 @@ const viewMeta: Record<View, { eyebrow: string; title: string; description: stri
   listeners: { eyebrow: "Transport control", title: "Listener control", description: "Define secure communication channels for authorized agent enrollment." },
   skills: { eyebrow: "Operator loadout", title: "Capability arsenal", description: "Control the reasoning and planning capabilities available to Nidhogg." },
   administrators: { eyebrow: "Command authority", title: "Operators", description: "Manage privileged operators and campaign roles." },
+  audit: { eyebrow: "Superuser oversight", title: "User logs", description: "Review audited user and system activity." },
 };
 
 export default function Dashboard() {
@@ -265,7 +269,7 @@ export default function Dashboard() {
   if (!user) return <LoginScreen onAuthenticated={handleAuthenticated} />;
 
   const isSuperuser = user.role === "Superuser";
-  const visibleNavItems = navItems.filter((item) => item.id !== "administrators" || isSuperuser);
+  const visibleNavItems = navItems.filter((item) => !["administrators", "audit"].includes(item.id) || isSuperuser);
   const meta = viewMeta[activeView];
 
   return (
@@ -291,7 +295,7 @@ export default function Dashboard() {
           <span className="nav-label">OPERATIONS</span>
           {visibleNavItems.filter((item) => ["overview", "agent", "fleet", "operations"].includes(item.id)).map((item) => <NavButton key={item.id} item={item} active={activeView === item.id} onClick={() => navigate(item.id)} />)}
           <span className="nav-label nav-label-spaced">CONTROL</span>
-          {visibleNavItems.filter((item) => ["listeners", "skills", "administrators"].includes(item.id)).map((item) => <NavButton key={item.id} item={item} active={activeView === item.id} onClick={() => navigate(item.id)} />)}
+          {visibleNavItems.filter((item) => ["listeners", "skills", "administrators", "audit"].includes(item.id)).map((item) => <NavButton key={item.id} item={item} active={activeView === item.id} onClick={() => navigate(item.id)} />)}
         </nav>
 
         <div className="sidebar-foot">
@@ -326,11 +330,12 @@ export default function Dashboard() {
         <div className="content-canvas">
           {activeView === "overview" && <Overview dashboard={dashboard} clients={clients} onNavigate={navigate} onOperate={openOperations} />}
            {activeView === "agent" && <AgentPanel messages={messages} setMessages={setMessages} status={agentStatus} skills={skills} clients={clients} dashboard={dashboard} userName={user.name} apiOnline={apiOnline} onToast={setToast} />}
-            {activeView === "fleet" && <FleetPanel clients={clients} listeners={listeners} onOperate={openOperations} />}
+            {activeView === "fleet" && <FleetPanel clients={clients} listeners={listeners} skills={skills} onOperate={openOperations} />}
             {activeView === "operations" && <OperationsPanel clients={clients} commands={commands} setCommands={setCommands} initialTarget={operationTarget} actorEmail={user.email} apiOnline={apiOnline} canManage={isSuperuser} onToast={setToast} />}
             {activeView === "listeners" && <ListenersPanel listeners={listeners} setListeners={setListeners} macros={macros} apiOnline={apiOnline} onToast={setToast} />}
            {activeView === "skills" && <SkillsPanel skills={skills} setSkills={setSkills} status={agentStatus} apiOnline={apiOnline} canManage={isSuperuser} onToast={setToast} />}
-            {activeView === "administrators" && isSuperuser && <AdministratorsPanel administrators={administrators} setAdministrators={setAdministrators} macros={macros} actorId={user.id} apiOnline={apiOnline} onToast={setToast} />}
+             {activeView === "administrators" && isSuperuser && <AdministratorsPanel administrators={administrators} setAdministrators={setAdministrators} macros={macros} actorId={user.id} apiOnline={apiOnline} onToast={setToast} />}
+             {activeView === "audit" && isSuperuser && <UserLogs />}
         </div>
       </main>
 
@@ -504,7 +509,7 @@ function ChatBubble({ message, userName, onInspect }: { message: ChatMessage; us
   return <div className={`message ${message.role}`}><div className="message-avatar">{message.role === "assistant" ? <Bot size={16} /> : <span>{initials(userName)}</span>}</div><div><div className="message-meta"><strong>{message.role === "assistant" ? "Nidhogg AI" : userName}</strong><span>{formatTime(message.createdAt)}</span></div><div className="message-body">{message.content}</div>{message.role === "assistant" && <div className="message-actions"><button onClick={onInspect}><Eye size={13} /> Inspect context</button><button onClick={onInspect} aria-label="More message actions">···</button></div>}</div></div>;
 }
 
-function FleetPanel({ clients, listeners, onOperate }: { clients: Client[]; listeners: Listener[]; onOperate: (id: string) => void }) {
+function FleetPanel({ clients, listeners, skills, onOperate }: { clients: Client[]; listeners: Listener[]; skills: Skill[]; onOperate: (id: string) => void }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [columnsOpen, setColumnsOpen] = useState(false);
@@ -517,7 +522,8 @@ function FleetPanel({ clients, listeners, onOperate }: { clients: Client[]; list
     setColumns({ ...columns, [column]: !columns[column] });
   }
 
-  if (detailId) return <AgentDetails id={detailId} onClose={() => setDetailId(null)} onOperate={(id) => { setDetailId(null); onOperate(id); }} />;
+  const detailClient = detailId ? clients.find((client) => client.id === detailId) : undefined;
+  if (detailClient) return <AgentDetails client={detailClient} skills={skills} onClose={() => setDetailId(null)} onOperate={(id) => { setDetailId(null); onOperate(id); }} />;
 
   return <div className="view-stack fade-in">
     <section className="fleet-summary"><div><span className="summary-icon green"><Wifi size={18} /></span><p><strong>{clients.filter((client) => client.status === "online").length}</strong><small>Active channels</small></p></div><div><span className="summary-icon amber"><Activity size={18} /></span><p><strong>{clients.filter((client) => client.status === "attention").length}</strong><small>Priority nodes</small></p></div><div><span className="summary-icon muted"><WifiOff size={18} /></span><p><strong>{clients.filter((client) => client.status === "offline").length}</strong><small>Dormant</small></p></div><div className="enrollment-card"><Fingerprint size={18} /><span><strong>Node registration</strong><small>Single-use bootstrap tokens</small></span><button onClick={() => setEnrolling(true)}>Enroll agent</button></div></section>

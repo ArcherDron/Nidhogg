@@ -1,4 +1,4 @@
-export type View = "overview" | "agent" | "fleet" | "operations" | "listeners" | "skills" | "administrators";
+export type View = "overview" | "agent" | "fleet" | "operations" | "listeners" | "skills" | "administrators" | "audit";
 export type UserRole = "Superuser" | "Normal user";
 
 export interface Client {
@@ -48,6 +48,14 @@ export interface CommandJob {
   approvedAt?: string;
   finishedAt?: string;
   updatedAt?: string;
+}
+
+export interface AuditEvent {
+  id: number;
+  actor: string;
+  action: string;
+  resource: string;
+  createdAt: string;
 }
 
 export interface CommandExecution {

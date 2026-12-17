@@ -129,6 +129,7 @@ func (s *Server) routes() *gin.Engine {
 		api.POST("/administrators", requireRole(RoleSuperuser), s.createAdministrator)
 		api.PATCH("/administrators/:id", requireRole(RoleSuperuser), s.updateAdministrator)
 		api.POST("/administrators/:id/invitation", requireRole(RoleSuperuser), s.resendInvitation)
+		api.GET("/audit-events", requireRole(RoleSuperuser), s.listAuditEvents)
 		api.GET("/commands", s.listCommands)
 		api.POST("/commands", s.createCommand)
 		api.GET("/commands/:id", s.commandDetails)
