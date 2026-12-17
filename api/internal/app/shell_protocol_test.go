@@ -19,6 +19,16 @@ func TestShellCommandProtocol(t *testing.T) {
 	}
 }
 
+func TestShellCapabilityProtocol(t *testing.T) {
+	capabilities, err := DecodeShellCapabilities([]byte(`[{"name":"powershell","executable":"powershell.exe"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(capabilities) != 1 || capabilities[0].Name != "powershell" {
+		t.Fatalf("unexpected capabilities: %+v", capabilities)
+	}
+}
+
 func TestShellCommandProtocolRejectsInvalidInput(t *testing.T) {
 	if _, err := DecodeShellCommand([]byte(`{"shell":"","command":"echo hi"}`)); err == nil {
 		t.Fatal("expected empty shell rejection")

@@ -19,6 +19,24 @@ type ShellCommandResult struct {
 	ExitCode int    `json:"exitCode"`
 }
 
+type ShellCapability struct {
+	Name       string `json:"name"`
+	Executable string `json:"executable"`
+}
+
+func DecodeShellCapabilities(data []byte) ([]ShellCapability, error) {
+	var capabilities []ShellCapability
+	if err := json.Unmarshal(data, &capabilities); err != nil {
+		return nil, err
+	}
+	for _, capability := range capabilities {
+		if strings.TrimSpace(capability.Name) == "" || strings.TrimSpace(capability.Executable) == "" {
+			return nil, errors.New("shell capabilities require name and executable")
+		}
+	}
+	return capabilities, nil
+}
+
 func (request ShellCommandRequest) Validate() error {
 	if strings.TrimSpace(request.Shell) == "" {
 		return errors.New("shell cannot be empty")
