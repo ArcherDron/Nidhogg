@@ -14,7 +14,11 @@ import (
 
 func (s *Server) listMessages(c *gin.Context) {
 	var messages []ChatMessage
-	if err := s.db.Order("created_at asc").Limit(100).Find(&messages).Error; err != nil {
+	query := s.db.Order("created_at asc").Limit(100)
+	if currentUser(c).Role != RoleSuperuser {
+		query = query.Where("owner_email IN ?", []string{currentActor(c), "system"})
+	}
+	if err := query.Find(&messages).Error; err != nil {
 		respondDatabaseError(c, err)
 		return
 	}
@@ -43,18 +47,19 @@ func (s *Server) chat(c *gin.Context) {
 		return
 	}
 
-	userMessage := ChatMessage{Role: "user", Content: strings.TrimSpace(payload.Message), CreatedAt: time.Now().UTC()}
+	actor := currentActor(c)
+	userMessage := ChatMessage{OwnerEmail: actor, Role: "user", Content: strings.TrimSpace(payload.Message), CreatedAt: time.Now().UTC()}
 	if err := s.db.Create(&userMessage).Error; err != nil {
 		respondDatabaseError(c, err)
 		return
 	}
 
-	reply, source, err := s.agentReply(userMessage.Content)
+	reply, source, err := s.agentReply(userMessage.Content, actor, currentUser(c).Role == RoleSuperuser)
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "AI provider unavailable", "detail": err.Error()})
 		return
 	}
-	assistantMessage := ChatMessage{Role: "assistant", Content: reply, CreatedAt: time.Now().UTC()}
+	assistantMessage := ChatMessage{OwnerEmail: actor, Role: "assistant", Content: reply, CreatedAt: time.Now().UTC()}
 	if err := s.db.Create(&assistantMessage).Error; err != nil {
 		respondDatabaseError(c, err)
 		return
@@ -62,13 +67,17 @@ func (s *Server) chat(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": assistantMessage, "source": source})
 }
 
-func (s *Server) agentReply(prompt string) (string, string, error) {
+func (s *Server) agentReply(prompt, actor string, superuser bool) (string, string, error) {
 	if s.config.AIBaseURL == "" || s.config.AIAPIKey == "" {
 		return fallbackReply(prompt), "local fallback", nil
 	}
 
 	var recent []ChatMessage
-	if err := s.db.Order("created_at desc").Limit(12).Find(&recent).Error; err != nil {
+	query := s.db.Order("created_at desc").Limit(12)
+	if !superuser {
+		query = query.Where("owner_email IN ?", []string{actor, "system"})
+	}
+	if err := query.Find(&recent).Error; err != nil {
 		return "", "provider", err
 	}
 	messages := []map[string]string{{

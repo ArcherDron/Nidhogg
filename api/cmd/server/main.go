@@ -16,6 +16,10 @@ func main() {
 		AIModel:                envOr("AI_MODEL", "nidhogg-operator"),
 		AllowedOrigin:          envOr("ALLOWED_ORIGIN", "http://localhost:3000"),
 		CertificateStoragePath: envOr("CERTIFICATE_STORAGE_PATH", "/data/listener-certs"),
+		SMTPAddress:            os.Getenv("SMTP_ADDRESS"),
+		SMTPUsername:           os.Getenv("SMTP_USERNAME"),
+		SMTPPassword:           os.Getenv("SMTP_PASSWORD"),
+		SMTPFrom:               os.Getenv("SMTP_FROM"),
 	})
 	if err != nil {
 		log.Fatalf("initialize server: %v", err)

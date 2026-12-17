@@ -13,17 +13,24 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 	"mime/multipart"
 )
 
 func (s *Server) dashboard(c *gin.Context) {
 	var clients []Client
 	var openCommands int64
-	if err := s.db.Find(&clients).Error; err != nil {
+	clientQuery := s.db
+	commandQuery := s.db.Model(&CommandJob{}).Where("status IN ?", []string{"queued", "awaiting approval", "running", "cancelling"})
+	if currentUser(c).Role != RoleSuperuser {
+		clientQuery = clientQuery.Where("owner_email = ?", currentActor(c))
+		commandQuery = commandQuery.Where("requested_by = ?", currentActor(c))
+	}
+	if err := clientQuery.Find(&clients).Error; err != nil {
 		respondDatabaseError(c, err)
 		return
 	}
-	if err := s.db.Model(&CommandJob{}).Where("status IN ?", []string{"queued", "awaiting approval", "running"}).Count(&openCommands).Error; err != nil {
+	if err := commandQuery.Count(&openCommands).Error; err != nil {
 		respondDatabaseError(c, err)
 		return
 	}
@@ -57,7 +64,11 @@ func (s *Server) dashboard(c *gin.Context) {
 
 func (s *Server) listClients(c *gin.Context) {
 	var clients []Client
-	if err := s.db.Order("CASE status WHEN 'attention' THEN 0 WHEN 'online' THEN 1 ELSE 2 END, hostname").Find(&clients).Error; err != nil {
+	query := s.db.Order("CASE status WHEN 'attention' THEN 0 WHEN 'online' THEN 1 ELSE 2 END, hostname")
+	if currentUser(c).Role != RoleSuperuser {
+		query = query.Where("owner_email = ?", currentActor(c))
+	}
+	if err := query.Find(&clients).Error; err != nil {
 		respondDatabaseError(c, err)
 		return
 	}
@@ -96,7 +107,7 @@ func (s *Server) updateSkill(c *gin.Context) {
 		respondDatabaseError(c, err)
 		return
 	}
-	s.db.Create(&AuditEvent{Actor: "alex@nidhogg.local", Action: "skill.updated", Resource: skill.Name})
+	s.db.Create(&AuditEvent{Actor: currentActor(c), Action: "skill.updated", Resource: skill.Name})
 	c.JSON(http.StatusOK, skill)
 }
 
@@ -111,35 +122,65 @@ func (s *Server) listAdministrators(c *gin.Context) {
 
 func (s *Server) createAdministrator(c *gin.Context) {
 	var payload struct {
-		Name  string `json:"name" binding:"required"`
-		Email string `json:"email" binding:"required,email"`
-		Role  string `json:"role" binding:"required"`
+		Name     string `json:"name" binding:"required"`
+		Email    string `json:"email" binding:"required,email"`
+		Password string `json:"password"`
+		Role     string `json:"role" binding:"required"`
+		Status   string `json:"status"`
 	}
 	if err := c.ShouldBindJSON(&payload); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "name, valid email and role are required"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name, valid email, password and role are required"})
 		return
 	}
-	allowedRoles := map[string]bool{"Superuser": true, "Offensive operator": true, "Network admin": true, "Auditor": true}
+	allowedRoles := map[string]bool{RoleSuperuser: true, RoleNormalUser: true}
 	if !allowedRoles[payload.Role] {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported administrator role"})
+		return
+	}
+	if payload.Status == "" {
+		payload.Status = "active"
+	}
+	if payload.Status != "active" && payload.Status != "invited" {
+		respondError(c, problem(400, "status must be active or invited"))
+		return
+	}
+	passwordHash := ""
+	if payload.Status == "active" {
+		if len(payload.Password) < 8 || len(payload.Password) > 72 {
+			respondError(c, problem(400, "password must be between 8 and 72 bytes"))
+			return
+		}
+		var err error
+		passwordHash, err = hashPassword(payload.Password)
+		if err != nil {
+			respondError(c, err)
+			return
+		}
+	}
+	if strings.TrimSpace(payload.Name) == "" {
+		respondError(c, problem(400, "name is required"))
 		return
 	}
 
 	administrator := Administrator{
 		Name: strings.TrimSpace(payload.Name), Email: strings.ToLower(strings.TrimSpace(payload.Email)),
-		Role: payload.Role, Status: "invited",
+		PasswordHash: passwordHash, Role: payload.Role, Status: payload.Status,
 	}
 	if err := s.db.Create(&administrator).Error; err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": "an administrator with this email already exists"})
 		return
 	}
-	s.db.Create(&AuditEvent{Actor: "alex@nidhogg.local", Action: "administrator.invited", Resource: administrator.Email})
+	s.db.Create(&AuditEvent{Actor: currentActor(c), Action: "administrator.created", Resource: administrator.Email})
 	c.JSON(http.StatusCreated, administrator)
 }
 
 func (s *Server) listCommands(c *gin.Context) {
 	var commands []CommandJob
-	if err := s.db.Order("created_at desc").Limit(20).Find(&commands).Error; err != nil {
+	query := s.db.Order("created_at desc").Limit(20)
+	if currentUser(c).Role != RoleSuperuser {
+		query = query.Where("requested_by = ?", currentActor(c))
+	}
+	if err := query.Find(&commands).Error; err != nil {
 		respondDatabaseError(c, err)
 		return
 	}
@@ -156,50 +197,57 @@ func (s *Server) createCommand(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "command and a valid scope are required"})
 		return
 	}
+	if payload.Scope == "all" && currentUser(c).Role != RoleSuperuser {
+		c.JSON(http.StatusForbidden, gin.H{"error": "wide-scope commands require superuser access"})
+		return
+	}
 	payload.Command = strings.TrimSpace(payload.Command)
 	if len(payload.Command) < 3 || len(payload.Command) > 4000 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "command must be between 3 and 4000 characters"})
 		return
 	}
 
-	targetCount := 0
-	status := "queued"
-	if payload.Scope == "client" {
-		if payload.TargetID == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "targetId is required for client scope"})
-			return
-		}
-		var client Client
-		if err := s.db.First(&client, "id = ?", payload.TargetID).Error; err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "target client not found"})
-			return
-		}
-		targetCount = 1
-	} else {
-		var count int64
-		if err := s.db.Model(&Client{}).Where("status != ?", "offline").Count(&count).Error; err != nil {
-			respondDatabaseError(c, err)
-			return
-		}
-		targetCount = int(count)
-		status = "awaiting approval"
-	}
-
 	job := CommandJob{
 		ID: uuid.NewString(), Command: payload.Command, Scope: payload.Scope, TargetID: payload.TargetID,
-		TargetCount: targetCount, Status: status, RequestedBy: "alex@nidhogg.local",
+		Status: "queued", RequestedBy: currentActor(c),
 	}
-	if err := s.db.Create(&job).Error; err != nil {
-		respondDatabaseError(c, err)
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var clients []Client
+		if payload.Scope == "client" {
+			var client Client
+			if err := ownerScope(tx, c, "owner_email").First(&client, "id = ?", payload.TargetID).Error; err != nil {
+				return err
+			}
+			if client.Status == "offline" {
+				return problem(409, "target agent is offline")
+			}
+			clients = append(clients, client)
+		} else {
+			if err := tx.Where("status != ?", "offline").Find(&clients).Error; err != nil {
+				return err
+			}
+			job.Status, job.TargetID = "awaiting approval", ""
+		}
+		if len(clients) == 0 {
+			return problem(409, "no active agents are available")
+		}
+		job.TargetCount = len(clients)
+		return createExecutions(tx, &job, clients)
+	})
+	if err != nil {
+		respondError(c, err)
 		return
 	}
-	s.db.Create(&AuditEvent{Actor: job.RequestedBy, Action: "command.created", Resource: job.ID})
 	c.JSON(http.StatusAccepted, job)
 }
 
 func (s *Server) listListeners(c *gin.Context) {
 	var listeners []Listener
-	if err := s.db.Order("created_at desc").Find(&listeners).Error; err != nil {
+	query := s.db.Order("created_at desc")
+	if currentUser(c).Role != RoleSuperuser {
+		query = query.Where("created_by = ?", currentActor(c))
+	}
+	if err := query.Find(&listeners).Error; err != nil {
 		respondDatabaseError(c, err)
 		return
 	}
@@ -263,7 +311,7 @@ func (s *Server) createListener(c *gin.Context) {
 	listener := Listener{
 		ID: uuid.NewString(), Name: payload.Name, Protocol: payload.Protocol, Status: "draft",
 		BindAddress: payload.BindAddress, Port: payload.Port, PublicHost: payload.PublicHost,
-		TLSMode: payload.TLSMode, CertificateStatus: certificateStatus, Parameters: payload.Parameters, CreatedBy: "alex@nidhogg.local",
+		TLSMode: payload.TLSMode, CertificateStatus: certificateStatus, Parameters: payload.Parameters, CreatedBy: currentActor(c),
 	}
 	if err := s.db.Create(&listener).Error; err != nil {
 		respondDatabaseError(c, err)
@@ -276,13 +324,22 @@ func (s *Server) createListener(c *gin.Context) {
 const maxListenerCertificateSize int64 = 5 << 20
 
 func (s *Server) uploadListenerCertificates(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2*maxListenerCertificateSize+(1<<20))
 	var listener Listener
 	if err := s.db.First(&listener, "id = ?", c.Param("id")).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "listener not found"})
 		return
 	}
+	if currentUser(c).Role != RoleSuperuser && listener.CreatedBy != currentActor(c) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "listener not found"})
+		return
+	}
 	if listener.TLSMode != "external" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "certificate files are only used with external TLS material"})
+		return
+	}
+	if listener.Status == "active" {
+		respondError(c, problem(409, "disable the listener before replacing certificates"))
 		return
 	}
 
@@ -322,20 +379,39 @@ func (s *Server) uploadListenerCertificates(c *gin.Context) {
 		return
 	}
 
-	listener.CertificateStatus = "uploaded"
-	listener.CertificateFileName = filepath.Base(certificate.Filename)
-	listener.PrivateKeyFileName = filepath.Base(privateKey.Filename)
-	listener.CertificateFileSize = certificate.Size
-	listener.PrivateKeyFileSize = privateKey.Size
-	listener.CertificateStoragePath = certificatePath
-	listener.PrivateKeyStoragePath = privateKeyPath
-	if err := s.db.Save(&listener).Error; err != nil {
+	var oldCertificate, oldKey string
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := ownerScope(tx, c, "created_by").First(&listener, "id = ?", c.Param("id")).Error; err != nil {
+			return err
+		}
+		if listener.Status == "active" || listener.TLSMode != "external" {
+			return problem(409, "listener configuration changed; disable it and retry")
+		}
+		oldCertificate, oldKey = listener.CertificateStoragePath, listener.PrivateKeyStoragePath
+		listener.CertificateStatus = "uploaded"
+		listener.CertificateFileName = filepath.Base(certificate.Filename)
+		listener.PrivateKeyFileName = filepath.Base(privateKey.Filename)
+		listener.CertificateFileSize = certificate.Size
+		listener.PrivateKeyFileSize = privateKey.Size
+		listener.CertificateStoragePath = certificatePath
+		listener.PrivateKeyStoragePath = privateKeyPath
+		if err := tx.Save(&listener).Error; err != nil {
+			return err
+		}
+		return audit(tx, currentActor(c), "listener.certificates_uploaded", listener.ID)
+	})
+	if err != nil {
 		_ = os.Remove(certificatePath)
 		_ = os.Remove(privateKeyPath)
-		respondDatabaseError(c, err)
+		respondError(c, err)
 		return
 	}
-	s.db.Create(&AuditEvent{Actor: "alex@nidhogg.local", Action: "listener.certificates_uploaded", Resource: listener.ID})
+	if oldCertificate != "" {
+		_ = os.Remove(oldCertificate)
+	}
+	if oldKey != "" {
+		_ = os.Remove(oldKey)
+	}
 	c.JSON(http.StatusOK, listener)
 }
 

@@ -1,4 +1,5 @@
 export type View = "overview" | "agent" | "fleet" | "operations" | "listeners" | "skills" | "administrators";
+export type UserRole = "Superuser" | "Normal user";
 
 export interface Client {
   id: string;
@@ -11,6 +12,7 @@ export interface Client {
   memory: number;
   lastSeen: string;
   agentBuild: string;
+  listenerId?: string;
 }
 
 export interface Skill {
@@ -27,7 +29,7 @@ export interface Administrator {
   id: number;
   name: string;
   email: string;
-  role: string;
+  role: UserRole;
   status: string;
   lastActive?: string;
   createdAt?: string;
@@ -42,6 +44,55 @@ export interface CommandJob {
   status: string;
   requestedBy: string;
   createdAt: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  finishedAt?: string;
+  updatedAt?: string;
+}
+
+export interface CommandExecution {
+  id: string;
+  jobId: string;
+  clientId: string;
+  hostname: string;
+  status: string;
+  output: string;
+  exitCode: number | null;
+  sequence: number;
+  startedAt?: string;
+  finishedAt?: string;
+  updatedAt: string;
+}
+
+export interface CommandDetails { job: CommandJob; executions: CommandExecution[] }
+export interface ClientTelemetry { id: number; clientId: string; cpu: number; memory: number; status: string; createdAt: string }
+export interface ClientDetails { client: Client; telemetry: ClientTelemetry[]; commands: CommandJob[]; sampleLimit: number }
+export interface TerminalCapabilities { clientId: string; hostname: string; shells: string[] }
+export interface TerminalSession { id: string; clientId: string; ownerEmail: string; shell: string; status: string; createdBy: string; createdAt: string; closedAt?: string; updatedAt: string }
+export interface TerminalCommand { id: string; sessionId: string; clientId: string; shell: string; command: string; status: string; output: string; exitCode: number | null; sequence: number; requestedBy: string; createdAt: string; startedAt?: string; finishedAt?: string; updatedAt: string }
+export interface TerminalSessionDetails { session: TerminalSession; commands: TerminalCommand[] }
+export type FileOperation = "list" | "upload" | "download" | "archive" | "unarchive" | "execute";
+export interface FileJob { id: string; clientId: string; operation: FileOperation; path: string; destination?: string; archivePath?: string; status: string; result?: string; error?: string; requestedBy: string; sequence: number; createdAt: string; startedAt?: string; finishedAt?: string; updatedAt: string }
+export interface FileEntry { name: string; path: string; kind: "directory" | "file"; size?: number; modifiedAt?: string; extension?: string }
+export interface EnrollmentToken {
+  id: string;
+  listenerId: string;
+  ownerEmail: string;
+  createdBy: string;
+  expiresAt: string;
+  usedAt?: string;
+  revokedAt?: string;
+  createdAt: string;
+}
+export interface InvitationDelivery { url: string; expiresAt: string; delivery: "sent" | "manual" | "failed"; email: string }
+export interface ListenerInput {
+  name: string;
+  protocol: ListenerProtocol;
+  bindAddress: string;
+  port: number;
+  publicHost: string;
+  tlsMode: ListenerTLSMode;
+  parameters: Record<string, unknown>;
 }
 
 export type ListenerProtocol = "https" | "wss" | "quic";
