@@ -6,13 +6,13 @@ import { api } from "@/lib/api";
 import type { Skill, TerminalCapabilities, TerminalCommand, TerminalSessionDetails } from "@/lib/types";
 import { ErrorNotice, errorMessage } from "./management-ui";
 
-type LocalBofyCommand = {
+type LocalTerminalCommand = {
   id: string;
   sessionId: string;
   clientId: string;
-  shell: "BOFY";
+  shell: "BOFY" | "HELP";
   command: string;
-  status: "staged" | "failed";
+  status: "staged" | "failed" | "completed";
   output: string;
   exitCode: number | null;
   sequence: number;
@@ -56,7 +56,7 @@ export function TerminalSession({ clientId, hostname, skills, onClose }: { clien
   const [historyDraft, setHistoryDraft] = useState("");
   const [hiddenCommandIds, setHiddenCommandIds] = useState<Set<string>>(new Set());
   const [interruptedCommands, setInterruptedCommands] = useState<Map<string, string>>(new Map());
-  const [localBofyCommands, setLocalBofyCommands] = useState<LocalBofyCommand[]>([]);
+  const [localCommands, setLocalCommands] = useState<LocalTerminalCommand[]>([]);
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,11 +89,11 @@ export function TerminalSession({ clientId, hostname, skills, onClose }: { clien
     return () => window.clearInterval(timer);
   }, [refreshSession, session]);
   const lastCommand = session?.commands[session.commands.length - 1];
-  const lastLocalCommand = localBofyCommands[localBofyCommands.length - 1];
+  const lastLocalCommand = localCommands[localCommands.length - 1];
   useEffect(() => {
     const output = outputRef.current;
     if (output) output.scrollTop = output.scrollHeight;
-  }, [session?.commands.length, lastCommand?.output, localBofyCommands.length, lastLocalCommand?.output]);
+  }, [session?.commands.length, lastCommand?.output, localCommands.length, lastLocalCommand?.output]);
 
   async function openSession() {
     if (!shell) return;
@@ -106,18 +106,60 @@ export function TerminalSession({ clientId, hostname, skills, onClose }: { clien
     finally { setBusy(false); }
   }
 
+  function recordLocalCommand(value: string, localShell: LocalTerminalCommand["shell"], status: LocalTerminalCommand["status"], output: string) {
+    if (!session) return;
+    const now = new Date().toISOString();
+    setLocalCommands((current) => [...current, {
+      id: `local-${++localCommandSequence.current}`,
+      sessionId: session.session.id,
+      clientId,
+      shell: localShell,
+      command: value,
+      status,
+      output,
+      exitCode: status === "failed" ? 2 : 0,
+      sequence: session.commands.length + localCommands.length + 1,
+      requestedBy: session.session.ownerEmail,
+      createdAt: now,
+      updatedAt: now,
+    }]);
+    setCommand("");
+    setHistoryIndex(-1);
+    setHistoryDraft("");
+    setActiveSuggestionIndex(0);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  }
+
   async function sendCommand(event: FormEvent) {
     event.preventDefault();
     const value = command.trim();
     if (!session || !value) return;
+    if (/^#help(?:\s|$)/i.test(value)) {
+      const hasArguments = value.slice("#help".length).trim().length > 0;
+      const availableBofyNames = getBofyModules(skills).map((module) => module.name);
+      const output = hasArguments
+        ? "Usage: #help"
+        : [
+          "PREDEFINED TERMINAL COMMANDS",
+          "#help — show this command reference.",
+          "#bofy <bofy_name> -- <parameter> — stage an enabled BOFY module locally.",
+          `Enabled BOFY names: ${availableBofyNames.join(", ") || "(none)"}.`,
+          "BOFY names may contain only letters, numbers, and underscores; select a suggestion to insert a safe name.",
+          "",
+          "While entering #bofy, use ↑/↓ to browse suggestions and Enter or Tab to select one.",
+          "Other input is sent to the agent shell. Ctrl+C interrupts waiting locally; Ctrl+L clears the screen.",
+          "BOFY staging is a frontend preview only; it is not delivered to or executed by the agent.",
+        ].join("\n");
+      recordLocalCommand(value, "HELP", hasArguments ? "failed" : "completed", output);
+      return;
+    }
     if (isBofyInput(value)) {
-      const createdAt = new Date().toISOString();
       const match = value.match(/^#bofy\s+(.+?)\s+--(?:\s*([\s\S]*))?$/i);
       const moduleName = match?.[1]?.trim() ?? "";
       const parameter = match?.[2]?.trim() ?? "";
       const selectedModule = getBofyModules(skills).find((module) => module.name.toLowerCase() === moduleName.toLowerCase());
       let output: string;
-      let status: LocalBofyCommand["status"];
+      let status: LocalTerminalCommand["status"];
       if (!match) {
         status = "failed";
         output = "Usage: #bofy <bofy_name> -- <parameter>";
@@ -134,27 +176,7 @@ export function TerminalSession({ clientId, hostname, skills, onClose }: { clien
         status = "staged";
         output = `BOFY "${selectedModule.name}" (${selectedModule.skill.name}) staged locally for ${hostname}.\nParameters: ${parameter}.\nFrontend preview only — not delivered to or executed by the agent.`;
       }
-      const now = new Date().toISOString();
-      const id = `bofy-${++localCommandSequence.current}`;
-      setLocalBofyCommands((current) => [...current, {
-        id,
-        sessionId: session.session.id,
-        clientId,
-        shell: "BOFY",
-        command: value,
-        status,
-        output,
-        exitCode: status === "failed" ? 2 : 0,
-        sequence: session.commands.length + localBofyCommands.length + 1,
-        requestedBy: session.session.ownerEmail,
-        createdAt,
-        updatedAt: now,
-      }]);
-      setCommand("");
-      setHistoryIndex(-1);
-      setHistoryDraft("");
-      setActiveSuggestionIndex(0);
-      window.setTimeout(() => inputRef.current?.focus(), 0);
+      recordLocalCommand(value, "BOFY", status, output);
       return;
     }
     setBusy(true); setError(null);
@@ -243,7 +265,7 @@ export function TerminalSession({ clientId, hostname, skills, onClose }: { clien
     inputRef.current?.focus();
   }
 
-  const displayCommands: Array<TerminalCommand | LocalBofyCommand> = [...(session?.commands ?? []), ...localBofyCommands]
+  const displayCommands: Array<TerminalCommand | LocalTerminalCommand> = [...(session?.commands ?? []), ...localCommands]
     .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   const visibleCommands = displayCommands.filter((item) => !hiddenCommandIds.has(item.id));
   const prompt = shell === "cmd" ? "C:\\>" : "PS>";
@@ -286,7 +308,7 @@ export function TerminalSession({ clientId, hostname, skills, onClose }: { clien
       </div>
       <div ref={outputRef} className="terminal-output" role="log" aria-live="polite">
         {visibleCommands.length === 0 ? <div className="terminal-empty"><TerminalIcon size={22} /><span>{displayCommands.length ? "Screen cleared" : "Ready for input"}</span><small>Type a command below and press Enter</small></div> : visibleCommands.map((item) => <article key={item.id}>
-          <div className="terminal-command-line"><span className="terminal-prompt">{item.shell === "BOFY" ? "BOFY>" : item.shell === "cmd" ? "C:\\>" : "PS>"}</span><code>{item.command}</code></div>
+          <div className="terminal-command-line"><span className="terminal-prompt">{item.shell === "HELP" ? "HELP>" : item.shell === "BOFY" ? "BOFY>" : item.shell === "cmd" ? "C:\\>" : "PS>"}</span><code>{item.command}</code></div>
           <pre>{interruptedCommands.has(item.id) ? `${interruptedCommands.get(item.id) ? `${interruptedCommands.get(item.id)}\n` : ""}⟦Stopped waiting in this terminal. The agent may still be running this command.⟧` : item.output || "Waiting for agent output…"}</pre>
           <small className={`terminal-command-status ${interruptedCommands.has(item.id) ? "interrupted" : item.status}`}><i />{interruptedCommands.has(item.id) ? "interrupted locally" : item.status === "staged" ? "staged locally" : item.status}{!interruptedCommands.has(item.id) && item.exitCode !== null ? ` · exit ${item.exitCode}` : ""}{item.status === "completed" && !interruptedCommands.has(item.id) && <Check size={12} />}{item.status === "staged" && <PackageCheck size={12} />}</small>
         </article>)}
