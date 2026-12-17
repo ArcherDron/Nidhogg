@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -49,8 +50,13 @@ func (s *Server) reportTerminalCapabilities(c *gin.Context) {
 	}
 	device := c.MustGet("device").(Client)
 	now := time.Now().UTC()
+	encodedShells, err := json.Marshal(shells)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
 	if err := s.db.Model(&Client{}).Where("id = ?", device.ID).Updates(map[string]any{
-		"terminal_shells": shells, "last_seen": now, "status": "online", "risk": "low",
+		"terminal_shells": string(encodedShells), "last_seen": now, "status": "online", "risk": "low",
 	}).Error; err != nil {
 		respondError(c, err)
 		return
