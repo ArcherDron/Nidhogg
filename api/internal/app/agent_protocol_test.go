@@ -27,6 +27,22 @@ func TestAgentPacketValidationAndCorrelation(t *testing.T) {
 	}
 }
 
+func TestTransportEnvelopeCarriesServicePacket(t *testing.T) {
+	request := ServiceRequest{MsgID: "service-1", JobType: "echo", Data: []byte("hello")}
+	data, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := TransportMessage{ClientID: "agent-1", MsgID: "transport-1", Data: data}
+	decoded, err := message.DecodeServiceRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.MsgID != request.MsgID || decoded.JobType != request.JobType {
+		t.Fatalf("unexpected decoded request: %+v", decoded)
+	}
+}
+
 func TestAgentPacketValidationRejectsMissingFields(t *testing.T) {
 	for _, request := range []ServiceRequest{
 		{JobType: "echo"},
