@@ -19,6 +19,40 @@ type ShellCommandResult struct {
 	ExitCode int    `json:"exitCode"`
 }
 
+type TerminalResult struct {
+	Sequence int    `json:"sequence"`
+	Status   string `json:"status"`
+	Output   string `json:"output"`
+	ExitCode *int   `json:"exitCode,omitempty"`
+}
+
+func (result TerminalResult) Validate() error {
+	if result.Sequence < 1 {
+		return errors.New("terminal result sequence must start at 1")
+	}
+	if result.Status != "running" && result.Status != "completed" && result.Status != "failed" && result.Status != "cancelled" {
+		return errors.New("invalid terminal result status")
+	}
+	if len(result.Output) > terminalOutputLimit {
+		return errors.New("terminal output exceeds 1 MiB")
+	}
+	if (result.Status == "completed" || result.Status == "failed") && result.ExitCode == nil {
+		return errors.New("completed and failed results require exitCode")
+	}
+	return nil
+}
+
+func DecodeTerminalResult(data []byte) (TerminalResult, error) {
+	var result TerminalResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		return result, err
+	}
+	if err := result.Validate(); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
 type ShellCapability struct {
 	Name       string `json:"name"`
 	Executable string `json:"executable"`
