@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ChevronRight, File, Folder, Grid2X2, List, MoreHorizontal, RefreshCw } from "lucide-react";
 import { api } from "@/lib/api";
 import type { FileEntry, FileJob, FileOperation } from "@/lib/types";
@@ -60,17 +60,14 @@ export function FileManager({ clientId }: { clientId: string }) {
     finally { setBusy(false); }
   }
 
-  useEffect(() => {
-    if (pendingList && listJob && ["completed", "failed", "cancelled"].includes(listJob.status)) {
-      if (listJob.status !== "completed" && listJob.error) setError(listJob.error);
-    }
-  }, [listJob, pendingList]);
-
+  const listingError = pendingList && listJob && listJob.status !== "completed" && listJob.status !== "queued" && listJob.status !== "running"
+    ? listJob.error
+    : null;
   const crumbs = path.split(/[\\/]/).filter(Boolean);
   return <section className="file-manager panel">
     <div className="section-heading"><div><span className="eyebrow">REMOTE FILESYSTEM</span><h3>File manager</h3></div><div className="file-view-toggle"><button className={view === "details" ? "active" : ""} aria-label="Details view" onClick={() => setView("details")}><List size={15} /></button><button className={view === "tiles" ? "active" : ""} aria-label="Icon view" onClick={() => setView("tiles")}><Grid2X2 size={15} /></button></div></div>
     <p className="management-note">Browse the agent filesystem. Actions are sent to the agent as audited jobs.</p>
-    <ErrorNotice error={error || remote.error} />
+    <ErrorNotice error={error || listingError || remote.error} />
     <div className="file-toolbar"><button className="secondary-button" disabled={busy} onClick={() => void requestList()}><RefreshCw size={14} /> Refresh</button><nav className="file-breadcrumb" aria-label="Current path"><button onClick={() => void requestList("C:\\")}>This PC</button>{crumbs.map((crumb, index) => <span key={`${crumb}-${index}`}><ChevronRight size={13} /><button onClick={() => void requestList(`${crumbs.slice(0, index + 1).join("\\")}\\`)}>{crumb}</button></span>)}</nav></div>
     <div className={view === "details" ? "file-entries details" : "file-entries tiles"} onClick={() => setMenu(null)}>
       {view === "details" && <div className="file-entry-header"><span>Name</span><span>Type</span><span>Size</span><span>Modified</span><span /></div>}

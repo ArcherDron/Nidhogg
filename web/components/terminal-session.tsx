@@ -14,35 +14,42 @@ export function TerminalSession({ clientId, hostname, onClose }: { clientId: str
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [historyDraft, setHistoryDraft] = useState("");
   const [hiddenCommandIds, setHiddenCommandIds] = useState<Set<string>>(new Set());
+  const [interruptedCommands, setInterruptedCommands] = useState<Map<string, string>>(new Map());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const outputRef = useRef<HTMLDivElement>(null);
 
-  const loadCapabilities = useCallback(async () => {
-    try {
-      const result = await api.terminalCapabilities(clientId);
+  useEffect(() => {
+    let active = true;
+    void api.terminalCapabilities(clientId).then((result) => {
+      if (!active) return;
       setCapabilities(result);
       setShell((current) => current || result.shells[0] || "");
-    } catch (reason) { setError(errorMessage(reason)); }
+    }).catch((reason: unknown) => {
+      if (active) setError(errorMessage(reason));
+    });
+    return () => { active = false; };
   }, [clientId]);
 
+  const sessionId = session?.session.id;
   const refreshSession = useCallback(async () => {
-    if (!session?.session.id) return;
-    try { setSession(await api.terminalSession(session.session.id)); }
+    if (!sessionId) return;
+    try { setSession(await api.terminalSession(sessionId)); }
     catch (reason) { setError(errorMessage(reason)); }
-  }, [session?.session.id]);
+  }, [sessionId]);
 
-  useEffect(() => { void loadCapabilities(); }, [loadCapabilities]);
   useEffect(() => {
     if (!session || session.session.status !== "open") return;
     const timer = window.setInterval(() => void refreshSession(), 2000);
     return () => window.clearInterval(timer);
   }, [refreshSession, session]);
+  const lastCommand = session?.commands[session.commands.length - 1];
+  const lastCommandOutput = lastCommand?.output;
   useEffect(() => {
     const output = outputRef.current;
     if (output) output.scrollTop = output.scrollHeight;
-  }, [session?.commands.length, session?.commands[session.commands.length - 1]?.output]);
+  }, [session?.commands.length, lastCommandOutput]);
 
   async function openSession() {
     if (!shell) return;
@@ -71,8 +78,24 @@ export function TerminalSession({ clientId, hostname, onClose }: { clientId: str
     finally { setBusy(false); }
   }
 
-  function handleCommandKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+  function handleCommandKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (!session) return;
+    if (event.ctrlKey && event.key.toLowerCase() === "c") {
+      event.preventDefault();
+      const activeCommand = [...session.commands].reverse().find((item) => item.status === "running" && !interruptedCommands.has(item.id));
+      if (activeCommand) {
+        setInterruptedCommands((current) => new Map(current).set(activeCommand.id, activeCommand.output));
+      } else {
+        setCommand("");
+      }
+      return;
+    }
+    if (event.ctrlKey && event.key.toLowerCase() === "l") {
+      event.preventDefault();
+      setHiddenCommandIds(new Set(session.commands.map((item) => item.id)));
+      return;
+    }
+    if (event.target !== inputRef.current) return;
     const history = session.commands.map((item) => item.command);
     if (event.key === "ArrowUp") {
       if (!history.length) return;
@@ -91,9 +114,6 @@ export function TerminalSession({ clientId, hostname, onClose }: { clientId: str
         setHistoryIndex(next);
         setCommand(history[next]);
       }
-    } else if (event.key.toLowerCase() === "l" && event.ctrlKey) {
-      event.preventDefault();
-      setHiddenCommandIds(new Set(session.commands.map((item) => item.id)));
     }
   }
 
@@ -113,7 +133,7 @@ export function TerminalSession({ clientId, hostname, onClose }: { clientId: str
     catch (reason) { setError(errorMessage(reason)); setBusy(false); }
   }
 
-  return <section className="terminal-workspace panel" aria-label={`Terminal for ${hostname}`}>
+  return <section className="terminal-workspace panel" aria-label={`Terminal for ${hostname}`} onKeyDown={handleCommandKeyDown}>
     <header className="terminal-workspace-header">
       <div className="terminal-title">
         <span className="terminal-lights" aria-hidden="true"><i /><i /><i /></span>
@@ -140,21 +160,21 @@ export function TerminalSession({ clientId, hostname, onClose }: { clientId: str
     </div> : <div className="terminal-shell">
       <div className="terminal-shell-toolbar">
         <span><i /> {session.session.shell} <b>·</b> {session.session.status}</span>
-        <div><small>↑↓ history</small><small>Ctrl+L clear</small><button className="terminal-clear-button" onClick={clearScreen}><Eraser size={13} /> Clear</button></div>
+        <div><small>↑↓ history</small><small>Ctrl+C interrupt locally</small><small>Ctrl+L clear</small><button className="terminal-clear-button" onClick={clearScreen}><Eraser size={13} /> Clear</button></div>
       </div>
       <div ref={outputRef} className="terminal-output" role="log" aria-live="polite">
         {visibleCommands.length === 0 ? <div className="terminal-empty"><TerminalIcon size={22} /><span>{session.commands.length ? "Screen cleared" : "Ready for input"}</span><small>Type a command below and press Enter</small></div> : visibleCommands.map((item) => <article key={item.id}>
           <div className="terminal-command-line"><span className="terminal-prompt">{item.shell === "cmd" ? "C:\\>" : "PS>"}</span><code>{item.command}</code></div>
-          <pre>{item.output || "Waiting for agent output…"}</pre>
-          <small className={`terminal-command-status ${item.status}`}><i />{item.status}{item.exitCode === null ? "" : ` · exit ${item.exitCode}`}{item.status === "completed" && <Check size={12} />}</small>
+          <pre>{interruptedCommands.has(item.id) ? `${interruptedCommands.get(item.id) ? `${interruptedCommands.get(item.id)}\n` : ""}⟦Stopped waiting in this terminal. The agent may still be running this command.⟧` : item.output || "Waiting for agent output…"}</pre>
+          <small className={`terminal-command-status ${interruptedCommands.has(item.id) ? "interrupted" : item.status}`}><i />{interruptedCommands.has(item.id) ? "interrupted locally" : item.status}{!interruptedCommands.has(item.id) && item.exitCode !== null ? ` · exit ${item.exitCode}` : ""}{item.status === "completed" && !interruptedCommands.has(item.id) && <Check size={12} />}</small>
         </article>)}
       </div>
       <form className="terminal-command-form" onSubmit={sendCommand}>
         <span className="terminal-prompt" aria-hidden="true">{prompt}</span>
-        <input ref={inputRef} aria-label="Terminal command" autoComplete="off" autoCapitalize="off" spellCheck={false} value={command} onChange={(event) => { setCommand(event.target.value); setHistoryIndex(-1); }} onKeyDown={handleCommandKeyDown} placeholder="Type a command and press Enter" disabled={busy || session.session.status !== "open"} />
+        <input ref={inputRef} aria-label="Terminal command" autoComplete="off" autoCapitalize="off" spellCheck={false} value={command} onChange={(event) => { setCommand(event.target.value); setHistoryIndex(-1); }} placeholder="Type a command and press Enter" disabled={busy || session.session.status !== "open"} />
         <button className="terminal-send-button" aria-label="Send command" title="Send command (Enter)" disabled={busy || !command.trim() || session.session.status !== "open"}><CornerDownLeft size={16} /></button>
       </form>
-      <div className="terminal-footer"><span>{session.commands.length} command{session.commands.length === 1 ? "" : "s"} · persistent session</span><span>Enter send · ↑↓ history · Ctrl+L clear</span></div>
+      <div className="terminal-footer"><span>{session.commands.length} command{session.commands.length === 1 ? "" : "s"} · persistent session</span><span>Enter send · ↑↓ history · Ctrl+C local interrupt · Ctrl+L clear</span></div>
     </div>}
   </section>;
 }

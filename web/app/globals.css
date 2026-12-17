@@ -717,6 +717,7 @@ body { font-size: 15px; }
 .terminal-command-status.completed { color:var(--green-bright); }
 .terminal-command-status.failed { color:var(--red); }
 .terminal-command-status.running { color:var(--amber); }
+.terminal-command-status.interrupted { color:var(--amber); }
 .terminal-command-status svg { margin-left:2px; }
 .terminal-empty { min-height:250px; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:8px; color:#64565a; text-align:center; }
 .terminal-empty svg { color:#89535a; }
