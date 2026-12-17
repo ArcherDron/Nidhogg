@@ -94,6 +94,17 @@ The agent reports shell capabilities, claims at most one terminal command,
 executes it locally, posts cumulative results, and exits. It is intended for
 local protocol testing and is not yet a production service.
 
+For a new node, activate a listener and use the single-use token from the
+**Enroll agent** panel action:
+
+```text
+nidhogg-agent.exe --panel-url http://localhost:8080 \
+  --enroll-token <single-use-token> --hostname WS-TEST-01 --once
+```
+
+Enrollment returns the device credential automatically; the new agent then
+appears in the node network.
+
 The conversation packet contract is also defined for transport integration:
 
 ```json
