@@ -21,6 +21,28 @@ type LocalBofyCommand = {
   updatedAt: string;
 };
 
+type BofyModule = {
+  skill: Skill;
+  name: string;
+};
+
+function toBofyName(name: string) {
+  return name.trim().replace(/[^A-Za-z0-9_]+/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+function getBofyModules(skills: Skill[]): BofyModule[] {
+  const usedNames = new Set<string>();
+  return skills.filter((skill) => skill.enabled).flatMap((skill) => {
+    const baseName = toBofyName(skill.name);
+    if (!baseName) return [];
+    let name = baseName;
+    let suffix = 2;
+    while (usedNames.has(name.toLowerCase())) name = `${baseName}_${suffix++}`;
+    usedNames.add(name.toLowerCase());
+    return [{ skill, name }];
+  });
+}
+
 function isBofyInput(value: string) {
   return /^#bofy(?:\s|$)/i.test(value);
 }
@@ -93,12 +115,15 @@ export function TerminalSession({ clientId, hostname, skills, onClose }: { clien
       const match = value.match(/^#bofy\s+(.+?)\s+--(?:\s*([\s\S]*))?$/i);
       const moduleName = match?.[1]?.trim() ?? "";
       const parameter = match?.[2]?.trim() ?? "";
-      const selectedModule = skills.find((skill) => skill.enabled && skill.name.toLowerCase() === moduleName.toLowerCase());
+      const selectedModule = getBofyModules(skills).find((module) => module.name.toLowerCase() === moduleName.toLowerCase());
       let output: string;
       let status: LocalBofyCommand["status"];
       if (!match) {
         status = "failed";
         output = "Usage: #bofy <bofy_name> -- <parameter>";
+      } else if (!/^[A-Za-z0-9_]+$/.test(moduleName)) {
+        status = "failed";
+        output = "BOFY names can contain only letters, numbers, and underscores. Pick a name from the suggestions.";
       } else if (!selectedModule) {
         status = "failed";
         output = `Unknown BOFY module "${moduleName}". Pick an enabled module from the suggestions.`;
@@ -107,7 +132,7 @@ export function TerminalSession({ clientId, hostname, skills, onClose }: { clien
         output = "Add a parameter after --. Usage: #bofy <bofy_name> -- <parameter>";
       } else {
         status = "staged";
-        output = `BOFY "${selectedModule.name}" staged locally for ${hostname}.\nParameters: ${parameter}.\nFrontend preview only — not delivered to or executed by the agent.`;
+        output = `BOFY "${selectedModule.name}" (${selectedModule.skill.name}) staged locally for ${hostname}.\nParameters: ${parameter}.\nFrontend preview only — not delivered to or executed by the agent.`;
       }
       const now = new Date().toISOString();
       const id = `bofy-${++localCommandSequence.current}`;
@@ -200,12 +225,13 @@ export function TerminalSession({ clientId, hostname, skills, onClose }: { clien
   }
 
   const bofySuggestionQuery = command.match(/^#bofy(?:\s+)?(.*)$/i);
+  const bofyModules = getBofyModules(skills);
   const suggestions = bofySuggestionQuery && !bofySuggestionQuery[1].includes("--")
-    ? skills.filter((skill) => skill.enabled && skill.name.toLowerCase().startsWith(bofySuggestionQuery[1].trim().toLowerCase()))
+    ? bofyModules.filter((module) => module.name.toLowerCase().startsWith(bofySuggestionQuery[1].trim().toLowerCase()))
     : [];
 
-  function selectSuggestion(skill: Skill) {
-    const nextCommand = `#bofy ${skill.name} -- `;
+  function selectSuggestion(module: BofyModule) {
+    const nextCommand = `#bofy ${module.name} -- `;
     setCommand(nextCommand);
     setActiveSuggestionIndex(0);
     window.setTimeout(() => inputRef.current?.focus(), 0);
@@ -268,13 +294,13 @@ export function TerminalSession({ clientId, hostname, skills, onClose }: { clien
       <div className="terminal-input-wrap">
         {suggestions.length > 0 && <div id="terminal-bofy-suggestions" className="terminal-bofy-suggestions" role="listbox" aria-label="BOFY module suggestions">
           <div className="terminal-bofy-suggestions-heading">BOFY modules <small>↑↓ navigate · Enter/Tab select</small></div>
-          {suggestions.map((skill, index) => <button id={`terminal-bofy-option-${skill.id}`} key={skill.id} type="button" role="option" aria-selected={index === activeSuggestionIndex} className={index === activeSuggestionIndex ? "active" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => selectSuggestion(skill)}>
-            <span><strong>{skill.name}</strong><small>{skill.description}</small></span><i>{skill.category}</i>
+          {suggestions.map((module, index) => <button id={`terminal-bofy-option-${module.skill.id}`} key={module.skill.id} type="button" role="option" aria-selected={index === activeSuggestionIndex} className={index === activeSuggestionIndex ? "active" : ""} onMouseDown={(event) => event.preventDefault()} onClick={() => selectSuggestion(module)}>
+            <span><strong>{module.name}</strong><small>{module.skill.name} · {module.skill.description}</small></span><i>{module.skill.category}</i>
           </button>)}
         </div>}
         <form className="terminal-command-form" onSubmit={sendCommand}>
           <span className="terminal-prompt" aria-hidden="true">{prompt}</span>
-          <input ref={inputRef} role="combobox" aria-label="Terminal command" aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-haspopup="listbox" aria-controls="terminal-bofy-suggestions" aria-activedescendant={suggestions[activeSuggestionIndex] ? `terminal-bofy-option-${suggestions[activeSuggestionIndex].id}` : undefined} autoComplete="off" autoCapitalize="off" spellCheck={false} value={command} onChange={(event) => { setCommand(event.target.value); setHistoryIndex(-1); setActiveSuggestionIndex(0); }} placeholder="Command or #bofy <name> -- <parameter>" disabled={busy || session.session.status !== "open"} />
+          <input ref={inputRef} role="combobox" aria-label="Terminal command" aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-haspopup="listbox" aria-controls="terminal-bofy-suggestions" aria-activedescendant={suggestions[activeSuggestionIndex] ? `terminal-bofy-option-${suggestions[activeSuggestionIndex].skill.id}` : undefined} autoComplete="off" autoCapitalize="off" spellCheck={false} value={command} onChange={(event) => { setCommand(event.target.value); setHistoryIndex(-1); setActiveSuggestionIndex(0); }} placeholder="Command or #bofy <name> -- <parameter>" disabled={busy || session.session.status !== "open"} />
           <button className="terminal-send-button" aria-label="Send command" title="Send command (Enter)" disabled={busy || !command.trim() || session.session.status !== "open"}><CornerDownLeft size={16} /></button>
         </form>
       </div>
