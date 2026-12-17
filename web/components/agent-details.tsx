@@ -5,7 +5,7 @@ import { ArrowLeft } from "lucide-react";
 import { api } from "@/lib/api";
 import { CopyValue, dateTime, ErrorNotice, useRemote } from "./management-ui";
 import type { ClientTelemetry } from "@/lib/types";
-import { TerminalSessionDialog } from "./terminal-session";
+import { TerminalSession } from "./terminal-session";
 import { FileManager } from "./file-manager";
 
 export function AgentDetails({ id, onClose, onOperate }: { id: string; onClose: () => void; onOperate: (id: string) => void }) {
@@ -15,7 +15,7 @@ export function AgentDetails({ id, onClose, onOperate }: { id: string; onClose: 
     <header className="detail-page-header"><button className="secondary-button" onClick={onClose}><ArrowLeft size={15} /> Back to agents</button><div><span className="eyebrow">AGENT CONTROL</span><h2>Agent details & telemetry</h2></div></header>
     <label className="management-label">Telemetry window<select value={hours} onChange={(e) => setHours(Number(e.target.value))}><option value={1}>Last hour</option><option value={6}>Last 6 hours</option><option value={24}>Last 24 hours</option><option value={168}>Last 7 days</option></select></label>
     <AgentTelemetry key={`${id}-${hours}`} id={id} hours={hours} onOperate={onOperate} onTerminal={(hostname) => setTerminal({ id, hostname })} />
-    {terminal && <TerminalSessionDialog clientId={terminal.id} hostname={terminal.hostname} onClose={() => setTerminal(null)} />}
+    {terminal && <TerminalSession clientId={terminal.id} hostname={terminal.hostname} onClose={() => setTerminal(null)} />}
   </main>;
 }
 
