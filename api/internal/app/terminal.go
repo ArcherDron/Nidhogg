@@ -163,6 +163,9 @@ func (s *Server) closeTerminalSession(c *gin.Context) {
 		if err := tx.Model(&TerminalCommand{}).Where("session_id = ? AND status = ?", session.ID, "queued").Updates(map[string]any{"status": "cancelled", "finished_at": now}).Error; err != nil {
 			return err
 		}
+		if err := tx.Model(&TerminalCommand{}).Where("session_id = ? AND status = ?", session.ID, "running").Updates(map[string]any{"status": "cancelling"}).Error; err != nil {
+			return err
+		}
 		return audit(tx, currentActor(c), "terminal.session.closed", session.ID)
 	})
 	if err != nil {
@@ -204,6 +207,18 @@ func (s *Server) claimTerminalCommand(c *gin.Context) {
 	c.JSON(http.StatusOK, command)
 }
 
+func (s *Server) terminalCommandStatus(c *gin.Context) {
+	device := c.MustGet("device").(Client)
+	var command TerminalCommand
+	if err := s.db.Where("id = ? AND client_id = ?", c.Param("id"), device.ID).First(&command).Error; err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"id": command.ID, "status": command.Status, "sequence": command.Sequence,
+	})
+}
+
 func (s *Server) reportTerminalResult(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
 	var payload struct {
@@ -229,7 +244,7 @@ func (s *Server) reportTerminalResult(c *gin.Context) {
 		if payload.Sequence == command.Sequence && payload.Output == command.Output && payload.Status == command.Status {
 			return nil
 		}
-		if command.Status != "running" {
+		if command.Status != "running" && !(command.Status == "cancelling" && payload.Status == "cancelled") {
 			return problem(http.StatusConflict, "terminal command is not running")
 		}
 		if payload.Sequence != command.Sequence+1 {
