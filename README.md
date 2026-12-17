@@ -94,6 +94,17 @@ The agent reports shell capabilities, claims at most one terminal command,
 executes it locally, posts cumulative results, and exits. It is intended for
 local protocol testing and is not yet a production service.
 
+The conversation packet contract is also defined for transport integration:
+
+```json
+{"agent_id":"alex_33"}
+{"agent_id":"alex_33","job_id":"j_1","job_type":"render_cmd","data":"ipconfig /all"}
+{"agent_id":"alex_33","job_id":"j_1","status":"success","data":"command output"}
+```
+
+The Go API validates these packets through `JobRequest`, `JobAssignment`, and
+`JobResult`; file and other job types will use the same contract.
+
 Disabled listeners stop enrollment and new task claims. Existing agents can still report results/telemetry and acknowledge cancellation. Disabling an owner account blocks its agent credentials and revokes unused bootstrap tokens.
 
 Operator API additions:
