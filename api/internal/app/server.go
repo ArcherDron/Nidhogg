@@ -22,6 +22,10 @@ type Config struct {
 	SMTPUsername           string
 	SMTPPassword           string
 	SMTPFrom               string
+	AgentSourcePath        string
+	AgentBinaryName        string
+	MSVCWineLinker         string
+	CargoPath              string
 }
 
 type Server struct {
@@ -143,6 +147,7 @@ func (s *Server) routes() *gin.Engine {
 		api.POST("/listeners/:id/activate", s.activateListener)
 		api.POST("/listeners/:id/disable", s.disableListener)
 		api.POST("/listeners/:id/certificates", s.uploadListenerCertificates)
+		api.POST("/listeners/:id/agent-build", s.buildListenerAgent)
 		api.GET("/enrollment-tokens", s.listEnrollmentTokens)
 		api.POST("/enrollment-tokens", s.createEnrollmentToken)
 		api.DELETE("/enrollment-tokens/:id", s.revokeEnrollmentToken)

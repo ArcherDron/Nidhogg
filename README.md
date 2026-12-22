@@ -54,6 +54,45 @@ SMTP uses STARTTLS and bounded connection timeouts. `ALLOWED_ORIGIN` (Compose: `
 
 All paths below are under `/api/v1`. Device routes use `Authorization: Bearer <credential>`, separate from operator cookies. Bootstrap enrollment is the only device request without a device credential.
 
+### Listener agent builds
+
+The listener detail dialog can build and download a configured, trusted Rust
+project for `x86_64-pc-windows-msvc`. The API runs Cargo's default debug
+profile through the `msvc-wine-rust` linker. No production agent is included;
+`api/testdata/build-fixture` is a nonfunctional compilation fixture.
+
+The API container provides Rust, the MSVC Rust target and Wine, but it does
+not include Microsoft build tools or the Windows SDK. On a Linux host, follow
+the [msvc-wine-rust instructions](https://github.com/est31/msvc-wine-rust)
+to review and accept the applicable Microsoft licenses and provision its
+`extracted` directory. The project warns that compiling C/C++ dependencies is
+not supported. Mount that complete provisioned directory and the trusted Rust
+source into the API container using the provided Compose override:
+
+```bash
+export MSVC_WINE_DIR=/absolute/path/to/msvc-wine-rust
+export AGENT_SOURCE_DIR=/absolute/path/to/rust/project
+export AGENT_BINARY_NAME=nidhogg-agent
+docker compose -f docker-compose.yml -f docker-compose.builder.example.yml up --build -d
+```
+
+The project must contain `Cargo.toml`, a matching binary target and a
+`Cargo.lock` suitable for a read-only source mount. The builder sets
+`NIDHOGG_LISTENER_CONFIG` to a temporary UTF-8 JSON file with `listenerId`,
+`protocol`, `publicHost`, `port`, `tlsMode`, and `parameters`. The agent must
+explicitly read this file at compile time, for example with
+`include_str!(env!("NIDHOGG_LISTENER_CONFIG"))`; the builder cannot verify
+that a project actually embeds or uses it. No enrollment token or server TLS
+private key is included automatically. Custom parameters can contain secrets:
+if the agent embeds them, anyone with the executable can extract them.
+
+Only listener owners and superusers may request a build. Builds run one at a
+time, time out after ten minutes, use a temporary target directory, and are
+audited. Cargo build scripts and dependencies execute code: configure only
+trusted source and toolchains, and use an isolated deployment for builds.
+Compiler output is not returned to the browser. The generated fixture is
+only for checking the compiler and is not an operational agent.
+
 ### Multi-transport envelope
 
 The server now exposes the compatible transport envelope on:

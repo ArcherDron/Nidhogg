@@ -20,6 +20,10 @@ func main() {
 		SMTPUsername:           os.Getenv("SMTP_USERNAME"),
 		SMTPPassword:           os.Getenv("SMTP_PASSWORD"),
 		SMTPFrom:               os.Getenv("SMTP_FROM"),
+		AgentSourcePath:        os.Getenv("AGENT_SOURCE_PATH"),
+		AgentBinaryName:        os.Getenv("AGENT_BINARY_NAME"),
+		MSVCWineLinker:         os.Getenv("MSVC_WINE_LINKER"),
+		CargoPath:              os.Getenv("CARGO_PATH"),
 	})
 	if err != nil {
 		log.Fatalf("initialize server: %v", err)

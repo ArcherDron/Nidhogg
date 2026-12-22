@@ -13,6 +13,22 @@ export function ListenerDetails({ listener, onChange, onDelete, onClose }: { lis
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  async function buildAgent() {
+    setBusy(true); setError(null);
+    try {
+      const artifact = await api.buildListenerAgent(current.id);
+      const url = URL.createObjectURL(artifact);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "nidhogg-agent.exe";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (reason) { setError(errorMessage(reason)); }
+    finally { setBusy(false); }
+  }
+
   async function action(kind: "activate" | "disable" | "delete") {
     setBusy(true); setError(null);
     try {
@@ -34,6 +50,9 @@ export function ListenerDetails({ listener, onChange, onDelete, onClose }: { lis
     <label className="management-label">Listener ID<input readOnly value={current.id} /></label>
     <CopyValue value={current.id} label="Copy ID" />
     <h3>Transport parameters</h3><pre className="output-block">{JSON.stringify(current.parameters, null, 2)}</pre>
+    <h3>Build agent</h3>
+    <p className="management-note">Build the configured Rust project for x86-64 Windows MSVC with this listener&apos;s settings. The project must support the listener configuration contract. Build artifacts may contain sensitive settings.</p>
+    <button className="secondary-button" disabled={busy || !!remote.error} onClick={() => void buildAgent()}>{busy ? "Working…" : "Build and download agent"}</button>
     <div className="management-actions">
       <button className="primary-button" disabled={busy || !!remote.error} onClick={() => void action(current.status === "active" ? "disable" : "activate")}>{current.status === "active" ? "Disable listener" : "Activate listener"}</button>
       <button className="secondary-button" disabled={busy || current.status === "active"} onClick={() => setEditing(!editing)}>{editing ? "Close editor" : "Edit configuration"}</button>

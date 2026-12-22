@@ -38,6 +38,15 @@ export const api = {
   listeners: () => request<Listener[]>("/listeners"),
   createListener: (payload: ListenerInput) => request<Listener>("/listeners", { method: "POST", body: JSON.stringify(payload) }),
   listener: (id: string, signal?: AbortSignal) => request<Listener>(`/listeners/${id}`, { signal }),
+  buildListenerAgent: async (id: string) => {
+    const response = await fetch(`${API_URL}/listeners/${encodeURIComponent(id)}/agent-build`, { method: "POST", credentials: "include", cache: "no-store" });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({ error: `Build failed (${response.status})` }));
+      if (response.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event("nidhogg:session-expired"));
+      throw new ApiError(payload.error ?? `Build failed (${response.status})`, response.status);
+    }
+    return response.blob();
+  },
   updateListener: (id: string, payload: ListenerInput) => request<Listener>(`/listeners/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   listenerAction: (id: string, action: "activate" | "disable") => request<Listener>(`/listeners/${id}/${action}`, { method: "POST" }),
   deleteListener: (id: string) => request<void>(`/listeners/${id}`, { method: "DELETE" }),

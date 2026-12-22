@@ -1,0 +1,9 @@
+services:
+  api:
+    environment:
+      AGENT_SOURCE_PATH: /opt/nidhogg-agent
+      AGENT_BINARY_NAME: ${AGENT_BINARY_NAME:?Set the Cargo binary name}
+      MSVC_WINE_LINKER: /opt/msvc-wine-rust/linker-scripts/linkx64.sh
+    volumes:
+      - ${AGENT_SOURCE_DIR:?Set the trusted Rust project directory}:/opt/nidhogg-agent:ro
+      - ${MSVC_WINE_DIR:?Set the provisioned msvc-wine-rust directory}:/opt/msvc-wine-rust:ro
