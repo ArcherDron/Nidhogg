@@ -39,7 +39,7 @@ export function ListenerDetails({ listener, onChange, onDelete, onClose }: { lis
   }
   return <Dialog title={current.name} onClose={onClose}>
     <ErrorNotice error={error ?? remote.error} />
-    <p className="management-note">Activation enables API enrollment and task pickup. HTTPS/WSS/QUIC transport binding is pending the agent runtime.</p>
+    <p className="management-note">Activation starts this {current.protocol.toUpperCase()} listener on its bind address and port and enables enrollment. QUIC uses raw UDP with ALPN mte/1. Automatic TLS uses a self-signed certificate; use external TLS for a certificate trusted by agents. Agent-provided TLS is not supported by the server runtime.</p>
     <dl className="detail-grid">
       <div><dt>Status</dt><dd>{current.status}</dd></div><div><dt>Protocol</dt><dd>{current.protocol.toUpperCase()}</dd></div>
       <div><dt>Bind address</dt><dd>{current.bindAddress}:{current.port}</dd></div><div><dt>Public host</dt><dd>{current.publicHost || "Not set"}</dd></div>

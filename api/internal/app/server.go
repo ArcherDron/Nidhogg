@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	listenerruntime "nidhogg/api/internal/listener"
 )
 
 type Config struct {
@@ -24,8 +27,10 @@ type Config struct {
 	SMTPFrom               string
 	AgentSourcePath        string
 	AgentBinaryName        string
+	AgentBuildFeatures     string
 	MSVCWineLinker         string
 	CargoPath              string
+	EnableListenerServers  bool
 }
 
 type Server struct {
@@ -33,6 +38,7 @@ type Server struct {
 	router     *gin.Engine
 	config     Config
 	httpClient *http.Client
+	listeners  *listenerruntime.Service
 }
 
 func NewServer(config Config) (*Server, error) {
@@ -70,13 +76,54 @@ func NewServer(config Config) (*Server, error) {
 		db:         db,
 		config:     config,
 		httpClient: &http.Client{Timeout: 35 * time.Second},
+		listeners:  listenerruntime.NewService(config.CertificateStoragePath),
 	}
 	server.router = server.routes()
+	if config.EnableListenerServers {
+		var active []Listener
+		if err := db.Where("status = ?", "active").Find(&active).Error; err != nil {
+			_ = sqlDB.Close()
+			return nil, fmt.Errorf("load active listeners: %w", err)
+		}
+		for _, listener := range active {
+			if err := server.listeners.Start(listenerRuntimeConfig(listener), server.listenerHandler(listener), server.communicationQUIC(listener.ID)); err != nil {
+				log.Printf("listener %s could not be restored and was disabled: %v", listener.ID, err)
+				if updateErr := db.Model(&Listener{}).Where("id = ? AND status = ?", listener.ID, "active").Update("status", "disabled").Error; updateErr != nil {
+					server.listeners.StopAll()
+					_ = sqlDB.Close()
+					return nil, fmt.Errorf("disable unavailable listener %s: %w", listener.ID, updateErr)
+				}
+				if auditErr := audit(db, "system", "listener.start_failed", listener.ID); auditErr != nil {
+					server.listeners.StopAll()
+					_ = sqlDB.Close()
+					return nil, fmt.Errorf("audit unavailable listener %s: %w", listener.ID, auditErr)
+				}
+			}
+		}
+	}
 	return server, nil
 }
 
 func (s *Server) Router() *gin.Engine {
 	return s.router
+}
+
+// Shutdown stops all per-listener servers. The main API server is owned by
+// net/http in cmd/server and is shut down separately.
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.listeners.Shutdown(ctx)
+}
+
+func (s *Server) listenerHandler(listener Listener) http.Handler {
+	router := gin.New()
+	router.Use(gin.Logger(), gin.Recovery())
+	group := router.Group("/api/v1/transport/listeners/:listenerId")
+	if listener.Protocol == "https" {
+		group.Any("/https", s.communicationHTTPS)
+	} else if listener.Protocol == "wss" {
+		group.GET("/wss", s.communicationWSS)
+	}
+	return router
 }
 
 func (s *Server) routes() *gin.Engine {
@@ -158,6 +205,20 @@ func (s *Server) routes() *gin.Engine {
 	}
 
 	return router
+}
+
+func listenerRuntimeConfig(listener Listener) listenerruntime.Config {
+	return listenerruntime.Config{
+		ID:                     listener.ID,
+		Protocol:               listener.Protocol,
+		BindAddress:            listener.BindAddress,
+		Port:                   listener.Port,
+		PublicHost:             listener.PublicHost,
+		TLSMode:                listener.TLSMode,
+		CertificateStatus:      listener.CertificateStatus,
+		CertificateStoragePath: listener.CertificateStoragePath,
+		PrivateKeyStoragePath:  listener.PrivateKeyStoragePath,
+	}
 }
 
 func (s *Server) cors() gin.HandlerFunc {

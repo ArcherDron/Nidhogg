@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -129,12 +130,22 @@ func (s *Server) activateListener(c *gin.Context) { s.transitionListener(c, "act
 func (s *Server) disableListener(c *gin.Context)  { s.transitionListener(c, "disabled") }
 func (s *Server) transitionListener(c *gin.Context, status string) {
 	var listener Listener
+	startedRuntime := false
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := ownerScope(tx, c, "created_by").First(&listener, "id = ?", c.Param("id")).Error; err != nil {
 			return err
 		}
 		if status == "active" && listener.TLSMode == "external" && listener.CertificateStatus != "uploaded" {
 			return problem(409, "upload the external certificate and private key before activation")
+		}
+		if status == "active" && s.config.EnableListenerServers {
+			if err := s.listeners.Start(listenerRuntimeConfig(listener), s.listenerHandler(listener), s.communicationQUIC(listener.ID)); err != nil {
+				return problem(http.StatusConflict, err.Error())
+			}
+			startedRuntime = true
+			if listener.TLSMode == "automatic" {
+				listener.CertificateStatus = "generated"
+			}
 		}
 		listener.Status = status
 		if err := tx.Save(&listener).Error; err != nil {
@@ -143,8 +154,17 @@ func (s *Server) transitionListener(c *gin.Context, status string) {
 		return audit(tx, currentActor(c), "listener."+status, listener.ID)
 	})
 	if err != nil {
+		if startedRuntime {
+			_ = s.listeners.Stop(listener.ID)
+		}
 		respondError(c, err)
 		return
+	}
+	if status != "active" && s.config.EnableListenerServers {
+		if err := s.listeners.Stop(listener.ID); err != nil {
+			respondError(c, fmt.Errorf("stop listener server: %w", err))
+			return
+		}
 	}
 	c.JSON(200, listener)
 }

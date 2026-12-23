@@ -15,6 +15,9 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
     ports:
       - "8080:8080"
+      - "8443-8453:8443-8453"
+      - "8443-8453:8443-8453/udp"
+      - "4433:4433/udp"
     volumes:
       - nidhogg-data:/data
     restart: unless-stopped

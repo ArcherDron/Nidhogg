@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/chacha20poly1305"
+	listenerruntime "nidhogg/api/internal/listener"
 )
 
 const maxWireBytes = 1024 * 1024
@@ -31,10 +32,12 @@ var (
 // TransportMessage is the legacy client envelope. Data is standard padded
 // base64, matching the Rust serde representation.
 type TransportMessage struct {
-	ClientID string  `json:"client_id"`
-	MsgID    string  `json:"msg_id"`
-	JobID    *string `json:"job_id,omitempty"`
-	Data     []byte  `json:"data"`
+	ClientID   string            `json:"client_id"`
+	MsgID      string            `json:"msg_id"`
+	JobID      *string           `json:"job_id,omitempty"`
+	Data       []byte            `json:"data"`
+	Credential string            `json:"credential,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitempty"`
 }
 
 type ServiceRequest struct {
@@ -240,7 +243,13 @@ func (s *Server) communicationWSS(c *gin.Context) {
 		WriteBufferSize: 4096,
 		CheckOrigin:     func(*http.Request) bool { return true },
 	}
-	socket, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	responseHeaders := http.Header{}
+	if headers, err := s.resolveListenerHeaders(c.Param("listenerId"), "response.header.", nil, nil); err == nil {
+		for name, value := range headers {
+			responseHeaders.Set(name, value)
+		}
+	}
+	socket, err := upgrader.Upgrade(c.Writer, c.Request, responseHeaders)
 	if err != nil {
 		return
 	}
@@ -266,6 +275,33 @@ func (s *Server) handleCommunication(c *gin.Context, body []byte) error {
 }
 
 func (s *Server) handleCommunicationBytes(c *gin.Context, body []byte, reply func([]byte) error) error {
+	authorization := c.GetHeader("Authorization")
+	if !strings.HasPrefix(authorization, "Bearer ") {
+		return problem(http.StatusUnauthorized, "agent credential required")
+	}
+	credential := strings.TrimSpace(strings.TrimPrefix(authorization, "Bearer "))
+	return s.handleCommunicationEnvelope(c, c.Param("listenerId"), credential, body, reply)
+}
+
+func (s *Server) communicationQUIC(listenerID string) listenerruntime.QUICHandler {
+	return func(body []byte) ([]byte, error) {
+		var incoming TransportMessage
+		if err := decodeWire(body, &incoming); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(incoming.Credential) == "" {
+			return nil, problem(http.StatusUnauthorized, "agent credential required")
+		}
+		var reply []byte
+		err := s.handleCommunicationEnvelope(nil, listenerID, incoming.Credential, body, func(response []byte) error {
+			reply = response
+			return nil
+		})
+		return reply, err
+	}
+}
+
+func (s *Server) handleCommunicationEnvelope(c *gin.Context, listenerID, credential string, body []byte, reply func([]byte) error) error {
 	// Decode the generic envelope first. This keeps the endpoint compatible
 	// with the Rust Message type and gives us the client identity needed for
 	// authorization and task dispatch.
@@ -276,21 +312,112 @@ func (s *Server) handleCommunicationBytes(c *gin.Context, body []byte, reply fun
 	if strings.TrimSpace(incoming.ClientID) == "" || strings.TrimSpace(incoming.MsgID) == "" {
 		return problem(http.StatusBadRequest, "client_id and msg_id are required")
 	}
-	device, err := s.authenticateCommunicationDevice(c, incoming.ClientID)
+	device, err := s.authenticateCommunicationDevice(incoming.ClientID, credential)
 	if err != nil {
 		return err
 	}
-	if device.ListenerID != c.Param("listenerId") {
+	if device.ListenerID != listenerID {
 		return problem(http.StatusForbidden, "agent is not enrolled on this listener")
+	}
+	var listener Listener
+	if err := s.db.Where("id = ? AND status = ?", listenerID, "active").First(&listener).Error; err != nil {
+		return problem(http.StatusConflict, "listener is disabled")
+	}
+	if listener.Protocol == "https" {
+		method := parameterString(listener.Parameters, "httpMethod", "POST")
+		if !strings.EqualFold(c.Request.Method, method) {
+			return problem(http.StatusMethodNotAllowed, "HTTP method does not match listener configuration")
+		}
+	}
+	if template, ok := listener.Parameters["request.body"].(string); ok {
+		context := templateContext{
+			listenerID:  listener.ID,
+			agentID:     device.ID,
+			messageID:   incoming.MsgID,
+			jobID:       incoming.JobID,
+			requestData: incoming.Data,
+		}
+		plaintext, err := reverseTemplateValue(template, incoming.Data, context)
+		if err != nil {
+			return problem(http.StatusBadRequest, "invalid request payload macro")
+		}
+		incoming.Data = plaintext
+	}
+	if incoming.Metadata == nil {
+		incoming.Metadata = make(map[string]string)
+	}
+	for key, raw := range listener.Parameters {
+		prefix := "request.header."
+		name, ok := strings.CutPrefix(key, prefix)
+		if !ok {
+			name, ok = strings.CutPrefix(key, "header.")
+		}
+		if !ok {
+			continue
+		}
+		template, ok := raw.(string)
+		if !ok || !validCustomHeaderName(name) {
+			return problem(http.StatusBadRequest, "invalid request header macro")
+		}
+		value := incoming.Metadata[name]
+		if c != nil {
+			value = c.GetHeader(name)
+		}
+		if value == "" {
+			continue
+		}
+		decoded, err := reverseTemplateValue(template, []byte(value), templateContext{
+			listenerID:  listener.ID,
+			agentID:     device.ID,
+			messageID:   incoming.MsgID,
+			jobID:       incoming.JobID,
+			requestData: incoming.Data,
+		})
+		if err != nil {
+			return problem(http.StatusBadRequest, "invalid request header macro value")
+		}
+		incoming.Metadata[name] = string(decoded)
 	}
 	// The transport envelope is intentionally opaque here. Command execution
 	// and result sequencing continue through /device/tasks; this endpoint is
 	// the safe transport ingress/egress for future service packets.
+	responseData := []byte(`{"status":"accepted"}`)
+	if template, ok := listener.Parameters["response.body"].(string); ok {
+		expanded, err := renderListenerTemplate(template, templateContext{
+			listenerID:   listener.ID,
+			agentID:      device.ID,
+			messageID:    incoming.MsgID,
+			jobID:        incoming.JobID,
+			requestData:  incoming.Data,
+			responseData: responseData,
+		})
+		if err != nil {
+			return problem(http.StatusBadRequest, "invalid response body template")
+		}
+		responseData = expanded
+	}
+	responseFields, err := s.resolveListenerHeaders(listenerID, "response.header.", &incoming, responseData)
+	if err != nil {
+		return problem(http.StatusBadRequest, "invalid response header template")
+	}
+	if c != nil && listener.Protocol == "https" {
+		for name, value := range responseFields {
+			c.Writer.Header().Set(name, value)
+		}
+	}
+	metadata := make(map[string]string, len(incoming.Metadata)+len(responseFields))
+	for name, value := range incoming.Metadata {
+		metadata[name] = value
+	}
+	for name, value := range responseFields {
+		metadata[name] = value
+	}
 	response := TransportMessage{
 		ClientID: device.ID,
 		MsgID:    incoming.MsgID,
 		JobID:    incoming.JobID,
-		Data:     []byte(`{"status":"accepted"}`),
+		Data:     responseData,
+		Metadata: metadata,
 	}
 	wire, err := encodeWire(response)
 	if err != nil {
@@ -299,13 +426,12 @@ func (s *Server) handleCommunicationBytes(c *gin.Context, body []byte, reply fun
 	return reply(wire)
 }
 
-func (s *Server) authenticateCommunicationDevice(c *gin.Context, clientID string) (Client, error) {
-	header := c.GetHeader("Authorization")
-	if !strings.HasPrefix(header, "Bearer ") {
+func (s *Server) authenticateCommunicationDevice(clientID, credential string) (Client, error) {
+	if strings.TrimSpace(credential) == "" {
 		return Client{}, problem(http.StatusUnauthorized, "agent credential required")
 	}
 	var device Client
-	if err := s.db.Where("id = ? AND token_hash = ?", clientID, hashToken(strings.TrimSpace(strings.TrimPrefix(header, "Bearer ")))).First(&device).Error; err != nil {
+	if err := s.db.Where("id = ? AND token_hash = ?", clientID, hashToken(credential)).First(&device).Error; err != nil {
 		return Client{}, problem(http.StatusUnauthorized, "invalid agent credential")
 	}
 	var owner Administrator
@@ -313,4 +439,75 @@ func (s *Server) authenticateCommunicationDevice(c *gin.Context, clientID string
 		return Client{}, problem(http.StatusUnauthorized, "agent owner is unavailable")
 	}
 	return device, nil
+}
+
+func parameterString(parameters map[string]any, key, fallback string) string {
+	if value, ok := parameters[key].(string); ok && value != "" {
+		return value
+	}
+	return fallback
+}
+
+func (s *Server) resolveListenerHeaders(
+	listenerID string,
+	prefix string,
+	message *TransportMessage,
+	responseData []byte,
+) (map[string]string, error) {
+	var listener Listener
+	if err := s.db.First(&listener, "id = ?", listenerID).Error; err != nil {
+		return nil, err
+	}
+	headers := make(map[string]string)
+	for key, raw := range listener.Parameters {
+		name, ok := strings.CutPrefix(key, prefix)
+		if !ok {
+			continue
+		}
+		value, ok := raw.(string)
+		if !ok || !validCustomHeaderName(name) {
+			return nil, fmt.Errorf("invalid custom response header %q", name)
+		}
+		agentID, messageID := "", ""
+		var jobID *string
+		var requestData []byte
+		if message != nil {
+			agentID, messageID, jobID = message.ClientID, message.MsgID, message.JobID
+			requestData = message.Data
+		}
+		expanded, err := renderListenerTemplate(value, templateContext{
+			listenerID: listener.ID, agentID: agentID, messageID: messageID, jobID: jobID,
+			requestData: requestData, responseData: responseData,
+		})
+		if err != nil || invalidHeaderValue(string(expanded)) {
+			return nil, fmt.Errorf("invalid custom response header value for %q", name)
+		}
+		headers[name] = string(expanded)
+	}
+	return headers, nil
+}
+
+func validCustomHeaderName(name string) bool {
+	if name == "" || http.CanonicalHeaderKey(name) == "" {
+		return false
+	}
+	lower := strings.ToLower(name)
+	if strings.HasPrefix(lower, "proxy-") {
+		return false
+	}
+	switch lower {
+	case "authorization", "host", "content-length", "content-type", "connection",
+		"transfer-encoding", "upgrade", "keep-alive", "te", "trailer":
+		return false
+	}
+	return true
+}
+
+func invalidHeaderValue(value string) bool {
+	for _, char := range value {
+		if char < 0x20 || char == 0x7f {
+			return true
+		}
+	}
+	return false
 }

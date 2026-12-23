@@ -22,6 +22,7 @@ Nidhogg Command is an AI-assisted operations dashboard for defensive Windows fle
 web/                 Next.js 16 dashboard
 api/cmd/server/      Go service entry point
 api/internal/app/    Gin routes, GORM models, model bridge, and tests
+api/internal/listener/ Protocol-specific HTTPS, WSS, and raw QUIC servers
 docker-compose.yml   Local container deployment
 ```
 
@@ -29,7 +30,7 @@ The API now supports listener lifecycle management, single-use enrollment tokens
 
 ## Management workflows
 
-1. **Listeners:** select a listener name to inspect its configuration, edit it, activate, disable or delete it. Active listeners must be disabled before edits/deletion. External TLS requires uploaded files before activation. A listener with enrolled agents can be disabled but cannot be deleted. Activation enables enrollment and task pickup through the Go API.
+1. **Listeners:** select a listener name to inspect its configuration, edit it, activate, disable or delete it. Active listeners must be disabled before edits/deletion. Activation binds an HTTPS, WSS, or raw QUIC server on the configured address and port and enables enrollment/task pickup. QUIC uses ALPN `mte/1` and one envelope per bidirectional stream. External TLS requires uploaded files before activation; automatic TLS creates a self-signed certificate that agents must explicitly trust. Agent-provided TLS is not supported by the server runtime. A listener with enrolled agents can be disabled but cannot be deleted.
 2. **Commands:** single-agent jobs queue immediately. Fleet-wide jobs freeze their target set at creation and require approval from a different superuser. Open a job to approve/cancel it and inspect output per agent. Cancelling an unclaimed task is immediate; a running task stays `cancelling` until the agent acknowledges it or reports its actual terminal result.
 3. **Enrollment:** Node network → Enroll agent generates a single-use token for an active listener. Tokens expire after 5–1440 minutes and can be revoked. Agents inherit the listener owner's account. Raw bootstrap tokens and device credentials are only returned once; only hashes are persisted.
 4. **Operators:** superusers can edit roles, disable/enable accounts, and generate/resend invitations. Role/status changes revoke sessions; the last active superuser cannot be disabled or demoted. Invitations expire after 48 hours and issuing another invalidates the previous link. Accepting one sets a password and activates the account.
@@ -72,12 +73,15 @@ source into the API container using the provided Compose override:
 ```bash
 export MSVC_WINE_DIR=/absolute/path/to/msvc-wine-rust
 export AGENT_SOURCE_DIR=/absolute/path/to/rust/project
-export AGENT_BINARY_NAME=nidhogg-agent
+export AGENT_BINARY_NAME=nidhogg-worker
+export AGENT_BUILD_FEATURES=nidhogg-worker
 docker compose -f docker-compose.yml -f docker-compose.builder.example.yml up --build -d
 ```
 
 The project must contain `Cargo.toml`, a matching binary target and a
-`Cargo.lock` suitable for a read-only source mount. The builder sets
+`Cargo.lock` suitable for a read-only source mount. Optional
+`AGENT_BUILD_FEATURES` is a comma-separated Cargo feature list passed to that
+build. The builder sets
 `NIDHOGG_LISTENER_CONFIG` to a temporary UTF-8 JSON file with `listenerId`,
 `protocol`, `publicHost`, `port`, `tlsMode`, and `parameters`. The agent must
 explicitly read this file at compile time, for example with
@@ -85,6 +89,12 @@ explicitly read this file at compile time, for example with
 that a project actually embeds or uses it. No enrollment token or server TLS
 private key is included automatically. Custom parameters can contain secrets:
 if the agent embeds them, anyone with the executable can extract them.
+
+The `multi-transport-envelope` Rust project can be built with
+`AGENT_BINARY_NAME=nidhogg-worker` and
+`AGENT_BUILD_FEATURES=nidhogg-worker`. Its `build.rs` validates and embeds the
+listener JSON. This worker currently performs one authenticated HTTPS or WSS
+envelope exchange; it does not claim or execute Nidhogg tasks.
 
 Only listener owners and superusers may request a build. Builds run one at a
 time, time out after ten minutes, use a temporary target directory, and are
@@ -107,9 +117,17 @@ envelope in each direction. Both require the enrolled device bearer credential,
 enforce the 1 MiB wire limit, and use the Rust module's `client_id`, `msg_id`,
 optional `job_id`, and standard padded-base64 `data` fields. The shared
 `PayloadCipher` implements the Rust XChaCha20-Poly1305 version-1 format for
-callers with an independently provisioned 32-byte key. QUIC remains a
-separate listener integration because it requires a TLS certificate and a
-long-running socket outside the Gin API listener.
+callers with an independently provisioned 32-byte key. Listener protocol
+servers are isolated in `api/internal/listener`; QUIC uses raw QUIC over UDP
+with ALPN `mte/1`, not HTTP/3.
+
+The API container publishes TCP and UDP listener ports 8443–8453, plus UDP
+port 4433 for the default QUIC preset, in addition to port 8080. When using
+Docker Compose, bind listeners to `0.0.0.0` and use those published ports;
+other ports require an explicit host port mapping. Active
+listeners are restored at startup. If a saved listener cannot bind or its
+certificate cannot load, it is disabled and recorded as `listener.start_failed`
+rather than preventing the API from starting.
 
 | Method / path | Body / response |
 | --- | --- |
@@ -121,28 +139,18 @@ long-running socket outside the Gin API listener.
 
 Result sequences start at 1 and increase by one. Output is a cumulative snapshot, capped at 1 MiB per task. Exact retries are idempotent; stale/out-of-order updates are rejected. Terminal status is `completed`, `failed`, or `cancelled`; completed/failed results require `exitCode` (zero for completed). A disconnected agent's running task is not automatically re-executed, avoiding duplicate side effects.
 
-The Rust repository includes a tiny panel test agent. Build it with the
-`panel` feature, then run it with an enrolled device credential:
+The Rust repository includes a one-shot transport probe. Build it from the
+listener details action, enroll the device separately, then provide the
+one-time-issued device credential at runtime:
 
-```text
-nidhogg-agent.exe --panel-url http://localhost:8080 \
-  --credential <device-credential> --once
+```powershell
+$env:NIDHOGG_DEVICE_CREDENTIAL = "<device-credential>"
+.\nidhogg-worker.exe --client-id <enrolled-client-id> --data "local smoke"
 ```
 
-The agent reports shell capabilities, claims at most one terminal command,
-executes it locally, posts cumulative results, and exits. It is intended for
-local protocol testing and is not yet a production service.
-
-For a new node, activate a listener and use the single-use token from the
-**Enroll agent** panel action:
-
-```text
-nidhogg-agent.exe --panel-url http://localhost:8080 \
-  --enroll-token <single-use-token> --hostname WS-TEST-01 --once
-```
-
-Enrollment returns the device credential automatically; the new agent then
-appears in the node network.
+The probe sends one `TransportMessage` and reports the correlated reply. It
+does not enroll devices, poll jobs, or execute commands. Use the **Enroll
+agent** panel action to issue a single-use token and enroll the device first.
 
 The conversation packet contract is also defined for transport integration:
 

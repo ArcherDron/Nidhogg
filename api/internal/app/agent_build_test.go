@@ -24,18 +24,19 @@ func TestAgentBuildAccessAndConfiguration(t *testing.T) {
 	source := t.TempDir()
 	script := filepath.Join(source, "fake-cargo")
 	// Record only the build configuration; emit a small stand-in PE for the API test.
-	fakeCargo := "#!/bin/sh\ncp \"$NIDHOGG_LISTENER_CONFIG\" captured.json\nmkdir -p \"$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug\"\nprintf 'MZfixture' > \"$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/fixture.exe\"\n"
+	fakeCargo := "#!/bin/sh\ncp \"$NIDHOGG_LISTENER_CONFIG\" captured.json\nprintf '%s\\n' \"$@\" > build-args.txt\nmkdir -p \"$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug\"\nprintf 'MZfixture' > \"$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/fixture.exe\"\n"
 	if err := os.WriteFile(script, []byte(fakeCargo), 0700); err != nil {
 		t.Fatal(err)
 	}
 	s.config.AgentSourcePath, s.config.AgentBinaryName = source, "fixture"
+	s.config.AgentBuildFeatures = "panel,https"
 	s.config.MSVCWineLinker, s.config.CargoPath = "/trusted/linker", script
 	path := "/listeners/" + listener.ID + "/agent-build"
 	expectCode(t, callAPI(t, s, nil, "POST", path, nil, ""), http.StatusUnauthorized)
 	expectCode(t, callAPI(t, s, other, "POST", path, nil, ""), http.StatusNotFound)
 	result := callAPI(t, s, owner, "POST", path, nil, "")
 	expectCode(t, result, http.StatusOK)
-	if result.Body.String() != "MZfixture" || !strings.Contains(result.Header().Get("Content-Disposition"), "nidhogg-agent.exe") {
+	if result.Body.String() != "MZfixture" || !strings.Contains(result.Header().Get("Content-Disposition"), "fixture.exe") {
 		t.Fatalf("unexpected artifact response: %q, %q", result.Body.String(), result.Header().Get("Content-Disposition"))
 	}
 	data, err := os.ReadFile(filepath.Join(source, "captured.json"))
@@ -48,6 +49,13 @@ func TestAgentBuildAccessAndConfiguration(t *testing.T) {
 	}
 	if config.ListenerID != listener.ID || config.PublicHost != "host.example" || config.Port != 8443 || config.Parameters["key"] != "test-key" {
 		t.Fatalf("incorrect build config: %+v", config)
+	}
+	args, err := os.ReadFile(filepath.Join(source, "build-args.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(args), "--features\npanel,https\n") {
+		t.Fatalf("Cargo build features not passed: %q", args)
 	}
 }
 

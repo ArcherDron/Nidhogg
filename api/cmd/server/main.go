@@ -1,8 +1,14 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
+	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"nidhogg/api/internal/app"
 )
@@ -22,8 +28,10 @@ func main() {
 		SMTPFrom:               os.Getenv("SMTP_FROM"),
 		AgentSourcePath:        os.Getenv("AGENT_SOURCE_PATH"),
 		AgentBinaryName:        os.Getenv("AGENT_BINARY_NAME"),
+		AgentBuildFeatures:     os.Getenv("AGENT_BUILD_FEATURES"),
 		MSVCWineLinker:         os.Getenv("MSVC_WINE_LINKER"),
 		CargoPath:              os.Getenv("CARGO_PATH"),
+		EnableListenerServers:  true,
 	})
 	if err != nil {
 		log.Fatalf("initialize server: %v", err)
@@ -31,8 +39,18 @@ func main() {
 
 	port := envOr("PORT", "8080")
 	log.Printf("Nidhogg API listening on http://localhost:%s", port)
-	if err := server.Router().Run(":" + port); err != nil {
-		log.Fatalf("run server: %v", err)
+	api := &http.Server{Addr: ":" + port, Handler: server.Router(), ReadHeaderTimeout: 10 * time.Second}
+	signals, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-signals.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = api.Shutdown(ctx)
+		_ = server.Shutdown(ctx)
+	}()
+	if err := api.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("run API server: %v", err)
 	}
 }
 

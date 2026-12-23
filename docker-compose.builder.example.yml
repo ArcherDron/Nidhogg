@@ -3,6 +3,7 @@ services:
     environment:
       AGENT_SOURCE_PATH: /opt/nidhogg-agent
       AGENT_BINARY_NAME: ${AGENT_BINARY_NAME:?Set the Cargo binary name}
+      AGENT_BUILD_FEATURES: ${AGENT_BUILD_FEATURES:-}
       MSVC_WINE_LINKER: /opt/msvc-wine-rust/linker-scripts/linkx64.sh
     volumes:
       - ${AGENT_SOURCE_DIR:?Set the trusted Rust project directory}:/opt/nidhogg-agent:ro

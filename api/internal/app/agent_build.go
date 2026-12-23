@@ -21,6 +21,7 @@ const agentBuildTarget = "x86_64-pc-windows-msvc"
 
 var agentBuildSlot = make(chan struct{}, 1)
 var cargoBinaryName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var cargoFeatures = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:,[A-Za-z0-9_-]+)*$`)
 
 // Only listener connection settings are supplied, never server TLS private keys.
 type agentBuildConfig struct {
@@ -38,7 +39,8 @@ func (s *Server) buildListenerAgent(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
-	if s.config.AgentSourcePath == "" || s.config.MSVCWineLinker == "" || !cargoBinaryName.MatchString(s.config.AgentBinaryName) {
+	if s.config.AgentSourcePath == "" || s.config.MSVCWineLinker == "" || !cargoBinaryName.MatchString(s.config.AgentBinaryName) ||
+		(s.config.AgentBuildFeatures != "" && !cargoFeatures.MatchString(s.config.AgentBuildFeatures)) {
 		respondError(c, problem(http.StatusServiceUnavailable, "agent builder is not configured; contact the administrator"))
 		return
 	}
@@ -75,7 +77,7 @@ func (s *Server) buildListenerAgent(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.Header("Content-Disposition", `attachment; filename="nidhogg-agent.exe"`)
+	c.Header("Content-Disposition", `attachment; filename="`+s.config.AgentBinaryName+`.exe"`)
 	c.DataFromReader(http.StatusOK, -1, "application/octet-stream", file, nil)
 }
 
@@ -103,7 +105,11 @@ func (s *Server) compileAgent(ctx context.Context, listener Listener) (*os.File,
 		return nil, cleanup, err
 	}
 	manifest := filepath.Join(sourcePath, "Cargo.toml")
-	cmd := exec.CommandContext(ctx, cargo, "build", "--manifest-path", manifest, "--target", agentBuildTarget, "--bin", s.config.AgentBinaryName)
+	args := []string{"build", "--manifest-path", manifest, "--target", agentBuildTarget, "--bin", s.config.AgentBinaryName}
+	if s.config.AgentBuildFeatures != "" {
+		args = append(args, "--features", s.config.AgentBuildFeatures)
+	}
+	cmd := exec.CommandContext(ctx, cargo, args...)
 	cmd.Dir = sourcePath
 	// Cargo build scripts are trusted code. Do not pass server credentials into them.
 	for _, key := range []string{"PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "WINEPREFIX", "WINE_EXEC", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR"} {

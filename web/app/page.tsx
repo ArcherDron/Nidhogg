@@ -8,7 +8,6 @@ import {
   ChevronDown,
   CircleAlert,
   Clock3,
-  Command,
   Crosshair,
   Cpu,
   Ellipsis,
@@ -385,10 +384,10 @@ function Overview({ dashboard, clients, onNavigate, onOperate }: { dashboard: Da
   return (
     <div className="view-stack fade-in">
       <section className="metric-grid">
-        <MetricCard icon={<Network size={19} />} label="Controlled nodes" value={String(dashboard.endpoints.total).padStart(2, "0")} detail={`${dashboard.endpoints.online} active command channels`} tone="green" trend="+2 this month" />
-        <MetricCard icon={<Crosshair size={19} />} label="Campaign stance" value={dashboard.threatLevel} detail="Infrastructure nominal" tone="amber" trend="Stable 6h" />
-        <MetricCard icon={<Activity size={19} />} label="Priority nodes" value={String(dashboard.endpoints.attention).padStart(2, "0")} detail="High-value telemetry deviation" tone="red" trend="Inspect now" />
-        <MetricCard icon={<Command size={19} />} label="Staged actions" value={String(dashboard.openCommands).padStart(2, "0")} detail="Queued or awaiting authority" tone="blue" trend="Tracked" />
+        <MetricCard label="Controlled nodes" value={String(dashboard.endpoints.total).padStart(2, "0")} detail={`${dashboard.endpoints.online} active command channels`} tone="green" trend="+2 this month" />
+        <MetricCard label="Campaign stance" value={dashboard.threatLevel} detail="Infrastructure nominal" tone="amber" trend="Stable 6h" />
+        <MetricCard label="Priority nodes" value={String(dashboard.endpoints.attention).padStart(2, "0")} detail="High-value telemetry deviation" tone="red" trend="Inspect now" />
+        <MetricCard label="Staged actions" value={String(dashboard.openCommands).padStart(2, "0")} detail="Queued or awaiting authority" tone="blue" trend="Tracked" />
       </section>
 
       <section className="overview-grid">
@@ -401,7 +400,6 @@ function Overview({ dashboard, clients, onNavigate, onOperate }: { dashboard: Da
         <div className="panel posture-panel">
           <PanelHeader eyebrow="ATTACK PATH ENGINE" title="Access pulse" action={<span className="live-label"><i /> LIVE</span>} />
           <div className="radar-wrap">
-            <div className="radar"><span className="radar-sweep" /><span className="radar-ring r1" /><span className="radar-ring r2" /><span className="radar-ring r3" /><i className="blip b1" /><i className="blip b2" /><div><strong>ACTIVE</strong><small>CAMPAIGN</small></div></div>
              <div className="pulse-stats"><span><small>Controlled nodes</small><strong>{dashboard.endpoints.total}</strong></span><span><small>Priority routes</small><strong className="amber-text">{String(dashboard.endpoints.attention).padStart(2, "0")}</strong></span><span><small>Open actions</small><strong>{String(dashboard.openCommands).padStart(2, "0")}</strong></span></div>
           </div>
           <button className="agent-insight" onClick={() => onNavigate("agent")}><Sparkles size={16} /><span><strong>Nidhogg insight</strong><small>One node offers a stronger validation path.</small></span><span className="arrow">↗</span></button>
@@ -418,7 +416,7 @@ function Overview({ dashboard, clients, onNavigate, onOperate }: { dashboard: Da
         <div className="panel priority-panel">
           <PanelHeader eyebrow="NEXT MOVE" title="Recommended operation" action={<span className="severity-tag">TIER 2 · CONTROLLED</span>} />
           {attentionClient ? <>
-            <div className="priority-visual"><div className="risk-orbit"><Fingerprint size={35} /><span /></div><div><span className="mono-label">{attentionClient.hostname}</span><h3>Inspect high-value node</h3><p>Resource pressure and an older agent build make this the strongest validation target.</p></div></div>
+            <div className="priority-visual"><div><span className="mono-label">{attentionClient.hostname}</span><h3>Inspect high-value node</h3><p>Resource pressure and an older agent build make this the strongest validation target.</p></div></div>
             <div className="evidence-row"><span><Cpu size={14} /> CPU {attentionClient.cpu}%</span><span><HardDrive size={14} /> MEM {attentionClient.memory}%</span><span><Crosshair size={14} /> v{attentionClient.agentBuild}</span></div>
             <button className="primary-button full-button" onClick={() => onOperate(attentionClient.id)}>Stage node operation <span>→</span></button>
           </> : <div className="empty-state"><Check size={24} /><p>No priority actions right now.</p></div>}
@@ -428,8 +426,8 @@ function Overview({ dashboard, clients, onNavigate, onOperate }: { dashboard: Da
   );
 }
 
-function MetricCard({ icon, label, value, detail, tone, trend }: { icon: ReactNode; label: string; value: string; detail: string; tone: string; trend: string }) {
-  return <article className={`metric-card tone-${tone}`}><div className="metric-top"><span className="metric-icon">{icon}</span><span className="metric-trend">{trend}</span></div><div className="metric-value">{value}</div><h3>{label}</h3><p>{detail}</p><span className="metric-line" /></article>;
+function MetricCard({ label, value, detail, tone, trend }: { label: string; value: string; detail: string; tone: string; trend: string }) {
+  return <article className={`metric-card tone-${tone}`}><div className="metric-top"><span className="metric-trend">{trend}</span></div><div className="metric-value">{value}</div><h3>{label}</h3><p>{detail}</p></article>;
 }
 
 function PanelHeader({ eyebrow, title, action }: { eyebrow: string; title: string; action?: ReactNode }) {
@@ -439,7 +437,7 @@ function PanelHeader({ eyebrow, title, action }: { eyebrow: string; title: strin
 function TelemetryChart({ data }: { data: DashboardData["telemetry"] }) {
   const points = data.map((item, index) => `${index * 20},${100 - item.healthy}`).join(" ");
   const areaPoints = `0,100 ${points} 100,100`;
-  return <div className="telemetry-chart"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Command-channel reach over 24 hours"><defs><linearGradient id="area-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#ff5361" stopOpacity=".35" /><stop offset="100%" stopColor="#ff5361" stopOpacity="0" /></linearGradient></defs><g className="grid-lines"><line x1="0" x2="100" y1="20" y2="20" /><line x1="0" x2="100" y1="45" y2="45" /><line x1="0" x2="100" y1="70" y2="70" /><line x1="0" x2="100" y1="95" y2="95" /></g><polygon points={areaPoints} fill="url(#area-fill)" /><polyline points={points} fill="none" stroke="#ff5361" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />{data.map((item, index) => <circle key={item.label} cx={index * 20} cy={100 - item.healthy} r="1.2" fill="#0d0809" stroke="#ff8a92" strokeWidth=".8" vectorEffect="non-scaling-stroke" />)}</svg><div className="chart-labels">{data.map((item) => <span key={item.label}>{item.label}</span>)}</div></div>;
+  return <div className="telemetry-chart"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Command-channel reach over 24 hours"><defs><linearGradient id="area-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--green)" stopOpacity=".24" /><stop offset="100%" stopColor="var(--green)" stopOpacity="0" /></linearGradient></defs><g className="grid-lines"><line x1="0" x2="100" y1="20" y2="20" /><line x1="0" x2="100" y1="45" y2="45" /><line x1="0" x2="100" y1="70" y2="70" /><line x1="0" x2="100" y1="95" y2="95" /></g><polygon points={areaPoints} fill="url(#area-fill)" /><polyline points={points} fill="none" stroke="var(--green)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />{data.map((item, index) => <circle key={item.label} cx={index * 20} cy={100 - item.healthy} r="1.2" fill="var(--surface-solid)" stroke="var(--green-bright)" strokeWidth=".8" vectorEffect="non-scaling-stroke" />)}</svg><div className="chart-labels">{data.map((item) => <span key={item.label}>{item.label}</span>)}</div></div>;
 }
 
 function EndpointRow({ client, onOperate }: { client: Client; onOperate: (id: string) => void }) {
@@ -564,7 +562,7 @@ type ListenerFormState = {
 const listenerPresets: Record<ListenerProtocol, { port: number; tlsMode: ListenerTLSMode; parameters: ListenerParameter[] }> = {
   https: { port: 8443, tlsMode: "external", parameters: [{ key: "path", value: "/agent/connect" }, { key: "idleTimeoutSeconds", value: "90" }, { key: "maxBodyBytes", value: "1048576" }] },
   wss: { port: 9443, tlsMode: "automatic", parameters: [{ key: "path", value: "/realtime" }, { key: "pingIntervalSeconds", value: "25" }, { key: "maxMessageBytes", value: "262144" }] },
-  quic: { port: 4433, tlsMode: "automatic", parameters: [{ key: "alpn", value: "nidhogg-agent/1" }, { key: "idleTimeoutSeconds", value: "60" }, { key: "maxStreams", value: "16" }] },
+  quic: { port: 4433, tlsMode: "automatic", parameters: [{ key: "alpn", value: "mte/1" }, { key: "idleTimeoutSeconds", value: "60" }, { key: "maxStreams", value: "16" }] },
 };
 
 function initialListenerForm(): ListenerFormState {
@@ -583,9 +581,18 @@ function parseListenerParameter(value: string): unknown {
 function ListenersPanel({ listeners, setListeners, macros, apiOnline, onToast }: { listeners: Listener[]; setListeners: Dispatch<SetStateAction<Listener[]>>; macros: Macro[]; apiOnline: boolean | null; onToast: (message: string) => void }) {
   const [form, setForm] = useState<ListenerFormState>(initialListenerForm);
   const [mode, setMode] = useState<"simple" | "advanced">("simple");
+  const [fieldTab, setFieldTab] = useState<"request" | "response">("request");
   const [saving, setSaving] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedListener = listeners.find((listener) => listener.id === selectedId);
+  const protocolParameters = form.parameters.filter((parameter) => parameter.key !== "httpMethod" && !parameter.key.startsWith("request.") && !parameter.key.startsWith("response."));
+  const activeHeaderPrefix = `${fieldTab}.header.`;
+  const activeHeaders = form.parameters
+    .map((parameter, index) => ({ parameter, index }))
+    .filter(({ parameter }) => parameter.key.startsWith(activeHeaderPrefix));
+  const bodyKey = `${fieldTab}.body`;
+  const bodyIndex = form.parameters.findIndex((parameter) => parameter.key === bodyKey);
+  const bodyValue = bodyIndex < 0 ? "" : form.parameters[bodyIndex].value;
 
   function changeProtocol(protocol: ListenerProtocol) {
     const preset = listenerPresets[protocol];
@@ -594,6 +601,23 @@ function ListenersPanel({ listeners, setListeners, macros, apiOnline, onToast }:
 
   function updateParameter(index: number, field: keyof ListenerParameter, value: string) {
     setForm({ ...form, parameters: form.parameters.map((parameter, parameterIndex) => parameterIndex === index ? { ...parameter, [field]: value } : parameter) });
+  }
+
+  function setParameter(key: string, value: string) {
+    const index = form.parameters.findIndex((parameter) => parameter.key === key);
+    if (index < 0) setForm({ ...form, parameters: [...form.parameters, { key, value }] });
+    else updateParameter(index, "value", value);
+  }
+
+  function appendParameterToken(key: string, token: string) {
+    const current = form.parameters.find((parameter) => parameter.key === key)?.value ?? "";
+    setParameter(key, `${current}${current ? " " : ""}${token}`);
+  }
+
+  function macroTemplateForTab(template: string) {
+    return fieldTab === "response"
+      ? template.replaceAll("request.data", "response.data")
+      : template.replaceAll("response.data", "request.data");
   }
 
   function draftWithAgent() {
@@ -628,7 +652,12 @@ function ListenersPanel({ listeners, setListeners, macros, apiOnline, onToast }:
       onToast("External TLS requires a certificate and private key");
       return;
     }
-    const parameters = Object.fromEntries(form.parameters.filter((parameter) => parameter.key.trim()).map((parameter) => [parameter.key.trim(), parseListenerParameter(parameter.value)]));
+    const parameters = Object.fromEntries(form.parameters.filter((parameter) => parameter.key.trim()).map((parameter) => [
+      parameter.key.trim(),
+      parameter.key.startsWith("request.") || parameter.key.startsWith("response.") || parameter.key === "httpMethod"
+        ? parameter.value
+        : parseListenerParameter(parameter.value),
+    ]));
     setSaving(true);
     try {
       let created = await api.createListener({ name, protocol: form.protocol, bindAddress: form.bindAddress.trim() || "0.0.0.0", port, publicHost: form.publicHost.trim(), tlsMode: form.tlsMode, parameters });
@@ -690,9 +719,22 @@ function ListenersPanel({ listeners, setListeners, macros, apiOnline, onToast }:
           </div>
           {form.tlsMode === "external" && <div className="certificate-upload"><div className="certificate-upload-heading"><div><label>External certificate files</label><small>Files are stored in a protected server-side volume and never exposed to the dashboard.</small></div><span className="certificate-required">CERT + KEY</span></div><div className="certificate-pickers"><label className="file-picker"><LockKeyhole size={16} /><span><strong>Certificate chain</strong><small>{form.certificateFile?.name ?? "PEM, CRT or CER"}</small></span><input type="file" accept=".pem,.crt,.cer,.p12,.pfx" onChange={(event) => setForm({ ...form, certificateFile: event.target.files?.[0] ?? null })} /></label><label className="file-picker"><LockKeyhole size={16} /><span><strong>Private key</strong><small>{form.privateKeyFile?.name ?? "PEM or KEY"}</small></span><input type="file" accept=".pem,.key,.p12,.pfx" onChange={(event) => setForm({ ...form, privateKeyFile: event.target.files?.[0] ?? null })} /></label></div></div>}
           {mode === "advanced" && <div className="advanced-fields">
-            <div className="form-grid"><div className="form-group"><label htmlFor="listener-bind">Bind address</label><input id="listener-bind" value={form.bindAddress} onChange={(event) => setForm({ ...form, bindAddress: event.target.value })} placeholder="0.0.0.0" /></div><div className="form-group"><label htmlFor="listener-tls">TLS material</label><div className="select-wrap"><LockKeyhole size={16} /><select id="listener-tls" value={form.tlsMode} onChange={(event) => setForm({ ...form, tlsMode: event.target.value as ListenerTLSMode })}><option value="automatic">Managed automatically</option><option value="external">External certificate reference</option><option value="provided">Provided by agent</option></select><ChevronDown size={15} /></div></div></div>
-            <div className="parameter-heading"><div><label>Protocol parameters</label><small>Use numbers and booleans without quotes. Never store private keys here.</small></div><button type="button" className="text-button accent" onClick={() => setForm({ ...form, parameters: [...form.parameters, { key: "", value: "" }] })}><Plus size={14} /> Add field</button></div>
-            <div className="parameter-list">{form.parameters.map((parameter, index) => <div className="parameter-editor" key={`${index}-${parameter.key}`}><div className="parameter-row"><input aria-label={`Parameter ${index + 1} name`} value={parameter.key} onChange={(event) => updateParameter(index, "key", event.target.value)} placeholder="parameterName" /><span>=</span><button type="button" className="row-action" aria-label={`Remove parameter ${index + 1}`} onClick={() => setForm({ ...form, parameters: form.parameters.filter((_, parameterIndex) => parameterIndex !== index) })}><X size={14} /></button></div><div className="rich-editor"><div className="rich-toolbar"><span>RICH VALUE</span><select aria-label={`Insert macro for parameter ${index + 1}`} value="" onChange={(event) => { if (event.target.value) insertToken(index, event.target.value); }}><option value="">Insert fixed token</option>{macros.filter((macro) => macro.enabled).map((macro) => <option key={macro.id} value={macro.template}>{macro.kind === "macro" ? "ƒ" : "◇"} {macro.name}</option>)}</select><button type="button" onClick={() => insertToken(index, "{{ agent.id }}")}>+ agent.id</button></div><textarea aria-label={`Parameter ${index + 1} rich value`} value={parameter.value} onChange={(event) => updateParameter(index, "value", event.target.value)} placeholder="Enter text, JSON, or {{ fixed token }}..." rows={2} spellCheck={false} /></div></div>)}</div>
+             <div className="form-grid"><div className="form-group"><label htmlFor="listener-bind">Bind address</label><input id="listener-bind" value={form.bindAddress} onChange={(event) => setForm({ ...form, bindAddress: event.target.value })} placeholder="0.0.0.0" /></div><div className="form-group"><label htmlFor="listener-tls">TLS material</label><div className="select-wrap"><LockKeyhole size={16} /><select id="listener-tls" value={form.tlsMode} onChange={(event) => setForm({ ...form, tlsMode: event.target.value as ListenerTLSMode })}><option value="automatic">Managed automatically</option><option value="external">External certificate reference</option><option value="provided">Provided by agent</option></select><ChevronDown size={15} /></div></div></div>
+              <section className="listener-custom-fields">
+               <div className="parameter-heading"><div><label>Exchange fields</label><small>Set templated headers and envelope data separately for each direction.</small></div></div>
+               <div className="builder-mode" role="tablist" aria-label="Exchange direction">
+                 <button type="button" role="tab" aria-selected={fieldTab === "request"} className={fieldTab === "request" ? "active" : ""} onClick={() => setFieldTab("request")}>Request</button>
+                 <button type="button" role="tab" aria-selected={fieldTab === "response"} className={fieldTab === "response" ? "active" : ""} onClick={() => setFieldTab("response")}>Response</button>
+                </div>
+                {fieldTab === "request" && form.protocol === "https" && <div className="form-group listener-method-control"><label htmlFor="listener-http-method">HTTPS request method</label><div className="select-wrap listener-method-select"><select id="listener-http-method" value={form.parameters.find((parameter) => parameter.key === "httpMethod")?.value ?? "POST"} onChange={(event) => setParameter("httpMethod", event.target.value)}><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select><ChevronDown size={17} /></div></div>}
+                {fieldTab === "request" && <><div className="parameter-heading"><div><label>Protocol parameters</label><small>These settings belong to the listener request. Use numbers and booleans without quotes.</small></div><button type="button" className="text-button accent" onClick={() => setForm({ ...form, parameters: [...form.parameters, { key: "", value: "" }] })}><Plus size={14} /> Add field</button></div><div className="parameter-list">{protocolParameters.map((parameter) => {
+                  const index = form.parameters.indexOf(parameter);
+                  return <div className="parameter-editor" key={`${index}-${parameter.key}`}><div className="parameter-row"><input aria-label={`Protocol parameter ${index + 1} name`} value={parameter.key} onChange={(event) => updateParameter(index, "key", event.target.value)} placeholder="parameterName" /><span>=</span><button type="button" className="row-action" aria-label={`Remove protocol parameter ${index + 1}`} onClick={() => setForm({ ...form, parameters: form.parameters.filter((_, parameterIndex) => parameterIndex !== index) })}><X size={14} /></button></div><div className="rich-editor"><div className="rich-toolbar"><span>RICH VALUE</span><select aria-label={`Insert macro for parameter ${index + 1}`} value="" onChange={(event) => { if (event.target.value) insertToken(index, event.target.value); }}><option value="">Insert placeholder</option>{macros.filter((macro) => macro.enabled).map((macro) => <option key={macro.id} value={macro.template}>{macro.name}</option>)}</select><button type="button" onClick={() => insertToken(index, "{{ agent.id }}")}>+ agent.id</button></div><textarea aria-label={`Protocol parameter ${index + 1} value`} value={parameter.value} onChange={(event) => updateParameter(index, "value", event.target.value)} placeholder="Enter text, JSON, or {{ fixed token }}..." rows={2} spellCheck={false} /></div></div>;
+                })}</div></>}
+                <div className="parameter-heading"><div><label>{fieldTab === "request" ? "Outgoing headers" : "Response headers"}</label><small>{form.protocol === "quic" ? `QUIC carries ${fieldTab} fields as metadata.` : fieldTab === "response" && form.protocol === "wss" ? "WSS response headers are sent during the upgrade; use listener.id-only templates." : "Header names are fixed; values can use supported placeholders."}</small></div><button type="button" className="text-button accent" onClick={() => setForm({ ...form, parameters: [...form.parameters, { key: `${activeHeaderPrefix}X-Custom-Field`, value: "" }] })}><Plus size={14} /> Add header</button></div>
+                <div className="parameter-list">{activeHeaders.map(({ parameter, index }) => <div className="parameter-editor" key={`${index}-${parameter.key}`}><div className="parameter-row"><input aria-label={`${fieldTab} header ${index + 1} name`} value={parameter.key.slice(activeHeaderPrefix.length)} onChange={(event) => updateParameter(index, "key", `${activeHeaderPrefix}${event.target.value}`)} placeholder="X-Custom-Field" /><span>:</span><button type="button" className="row-action" aria-label={`Remove ${fieldTab} header ${index + 1}`} onClick={() => setForm({ ...form, parameters: form.parameters.filter((_, parameterIndex) => parameterIndex !== index) })}><X size={14} /></button></div><div className="rich-editor"><div className="rich-toolbar"><span>HEADER VALUE</span><select aria-label={`Insert placeholder for ${fieldTab} header ${index + 1}`} value="" onChange={(event) => { if (event.target.value) insertToken(index, macroTemplateForTab(event.target.value)); }}><option value="">Insert placeholder</option>{macros.filter((macro) => macro.enabled).map((macro) => <option key={macro.id} value={macro.template}>{macro.name}</option>)}</select></div><textarea aria-label={`${fieldTab} header ${index + 1} value`} value={parameter.value} onChange={(event) => updateParameter(index, "value", event.target.value)} placeholder='Example: {{ agent.id }}' rows={2} spellCheck={false} /></div></div>)}</div>
+                <div className="form-group"><label htmlFor="listener-envelope-data">{fieldTab === "request" ? "Request envelope data template" : "Response envelope data template"}</label><div className="rich-editor"><div className="rich-toolbar"><span>ENVELOPE DATA</span><select aria-label="Insert envelope placeholder" value="" onChange={(event) => { if (event.target.value) appendParameterToken(bodyKey, macroTemplateForTab(event.target.value)); }}><option value="">Insert placeholder</option>{macros.filter((macro) => macro.enabled).map((macro) => <option key={macro.id} value={macro.template}>{macro.name}</option>)}</select><button type="button" onClick={() => appendParameterToken(bodyKey, "{{ agent.id }}")}>+ agent.id</button></div><textarea id="listener-envelope-data" value={bodyValue} onChange={(event) => setParameter(bodyKey, event.target.value)} placeholder='Leave empty to preserve envelope data; e.g. {"status":"accepted"}' rows={3} spellCheck={false} /></div></div>
+             </section>
           </div>}
           <div className="listener-guardrail"><LockKeyhole size={16} /><span><strong>Secure transport required</strong><small>HTTPS, WSS and QUIC configurations are encrypted-channel definitions. Listener runtime and credentials remain outside this form.</small></span></div>
           <div className="command-footer"><p><Fingerprint size={13} /> Creation is recorded in the operator ledger</p><button className="primary-button" disabled={saving || apiOnline !== true}><Plus size={16} />{saving ? "Saving..." : "Create listener draft"}</button></div>

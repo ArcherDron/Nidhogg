@@ -569,6 +569,22 @@ body { font-size: 15px; }
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 
+/* Keep secondary labels readable at dashboard scale. */
+small { font-size: 12px !important; line-height: 1.4; }
+label { font-size: 13px !important; }
+.listener-builder .parameter-heading label { font-size: 13px !important; }
+.listener-builder .parameter-heading small { font-size: 12px !important; }
+.rich-toolbar > span { font-size: 10px; }
+.rich-toolbar select, .rich-toolbar button { min-height: 27px; height: auto; padding: 4px 8px; font-size: 11px; }
+.rich-editor textarea { font-size: 12px; }
+.parameter-row input { font-size: 12px; }
+.listener-method-control { max-width: 260px; }
+.listener-method-control > label { margin-bottom: 8px; font-size: 13px !important; }
+.listener-method-select { height: 44px; grid-template-columns: minmax(0, 1fr) 20px; gap: 8px; padding: 0 13px; border-color: rgba(255,118,128,.32); border-radius: 8px; background: linear-gradient(135deg, rgba(33,14,18,.9), rgba(15,7,9,.92)); box-shadow: inset 0 1px 0 rgba(255,255,255,.025); }
+.listener-method-select:focus-within { border-color: rgba(255,83,97,.62); box-shadow: 0 0 0 3px rgba(255,83,97,.08); }
+.listener-method-select select { font: 600 13px var(--mono); color: var(--green-bright); cursor: pointer; }
+.listener-method-select > svg { justify-self: end; color: var(--green); pointer-events: none; }
+
 /* Authentication and role boundaries */
 .auth-shell { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: radial-gradient(circle at 50% 0%, rgba(255,83,97,.14), transparent 38%), var(--bg-deep); }
 .auth-card { width: min(430px, 100%); padding: 30px; border: 1px solid var(--line-strong); border-radius: 14px; background: linear-gradient(145deg, rgba(38,17,21,.96), rgba(15,7,9,.96)); box-shadow: 0 25px 80px rgba(0,0,0,.4); }
@@ -786,3 +802,36 @@ body { font-size: 15px; }
 .file-empty p { margin:0; color:var(--text-soft); }
 .file-empty small { font-size:10px; }
 .file-manager-footer { display:flex; justify-content:space-between; gap:12px; margin-top:8px; color:var(--text-muted); font:9px var(--mono); }
+
+/* Readability pass: preserve the original palette and enlarge supporting text. */
+body { font-size: 16px; }
+.page-heading h1 { font-size: 29px; }
+.page-heading p { font-size: 14px; }
+.nav-button span { font-size: 15px; }
+.nav-label, .page-heading > span, .panel-header > div > span,
+.section-heading > div > span, .model-copy > span, .modal-header > div > span { font-size: 11px; }
+.panel-header h2 { font-size: 18px; }
+.metric-value { font-size: 31px; }
+.metric-card h3 { font-size: 14px; }
+.metric-card p, .metric-trend, .chart-labels, .chart-legend span,
+.live-label, .last-seen, .account-status { font-size: 11px; }
+.endpoint-name strong, .table-endpoint strong, .system-cell strong,
+.admin-identity strong, .job-item strong { font-size: 13px; }
+.endpoint-name span, .endpoint-os span, .endpoint-os small, .resource small,
+.table-endpoint small, .system-cell small, .admin-identity small, .last-active { font-size: 11px; }
+.priority-visual { grid-template-columns: 1fr; }
+.priority-visual p { font-size: 12px; }
+.mono-label { font-size: 10px; }
+.posture-panel { min-height: 0; }
+.radar-wrap { padding: 2px 18px 4px; }
+.agent-insight { margin-top: 12px; }
+.pulse-stats small { font-size: 11px; }
+.pulse-stats strong { font-size: 13px; }
+.agent-insight strong { font-size: 12px; }
+.agent-insight small { font-size: 11px; }
+.text-button, .severity-tag { font-size: 10px; }
+.management-form label, .management-label, .management-form input,
+.management-form select, .management-form textarea { font-size: 14px; }
+.app-shell::before { opacity: .08; }
+.metric-card::after, .metric-line, .radar-sweep, .radar-ring, .risk-orbit::before { display: none; }
+.radar, .risk-orbit { box-shadow: none; }
